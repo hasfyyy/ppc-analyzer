@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-01 14:42</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-01 14:48</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -2181,7 +2181,11 @@ function oosCompute(asins){
       campaignName:cm.name||'', portfolioName:cm.portfolio||'', adGroupName:agName.get(k)||'',
       left:(liveBy.get(k)||0)-(hitBy.get(k)||0)}; });
   const found=new Set(rows.map(r=>r.asin));
-  return {rows, notFound:asins.filter(a=>!found.has(a)), emptyGroups:new Set(rows.filter(r=>r.left<=0).map(r=>r.product+'|'+r.adGroupId)).size, camps:new Set(rows.map(r=>r.campaignId)).size};
+  // campaigns whose EVERY enabled ad would be paused (pausing those kills the campaign)
+  const liveCamp=new Map(); live.forEach(p=>liveCamp.set(p.campaignId,(liveCamp.get(p.campaignId)||0)+1));
+  const hitCamp=new Map(); hits.forEach(p=>hitCamp.set(p.campaignId,(hitCamp.get(p.campaignId)||0)+1));
+  const emptyCampaigns=[...hitCamp.entries()].filter(([c,n])=>n>=liveCamp.get(c)).length;
+  return {rows, emptyCampaigns, notFound:asins.filter(a=>!found.has(a)), emptyGroups:new Set(rows.filter(r=>r.left<=0).map(r=>r.product+'|'+r.adGroupId)).size, camps:new Set(rows.map(r=>r.campaignId)).size};
 }
 function oosExport(rows){
   if(!rows.length){ alert('No product ads to pause.'); return; }
@@ -2212,8 +2216,8 @@ function renderOosAsins(){
       {key:'left',label:'Other active ads left in ad group',type:'int',cell:x=>x.left<=0?'<span class="badge nt">0 — ad group left empty</span>':fInt(x.left)},
     ];
     const tbl=buildTable({columns:cols,rows:r.rows,tab:'oosasin',selectable:false,idKey:'_uid',sortDef:{key:'asin',dir:1},onChange:draw});
-    $('#oos-res').innerHTML=`<div class="kpis" style="grid-template-columns:repeat(4,1fr);">
-        ${kpi('ASINs pasted',fInt(asins.length))}${kpi('Product ads to pause',fInt(r.rows.length),'pink')}${kpi('Campaigns touched',fInt(r.camps))}${kpi('Ad groups left empty',fInt(r.emptyGroups),r.emptyGroups?'red':'')}
+    $('#oos-res').innerHTML=`<div class="kpis" style="grid-template-columns:repeat(5,1fr);">
+        ${kpi('ASINs pasted',fInt(asins.length))}${kpi('Product ads to pause',fInt(r.rows.length),'pink')}${kpi('Campaigns touched',fInt(r.camps))}${kpi('Ad groups left empty',fInt(r.emptyGroups),r.emptyGroups?'red':'')}${kpi('Campaigns left with NO active ad',fInt(r.emptyCampaigns),r.emptyCampaigns?'red':'')}
       </div>
       ${r.notFound.length?`<div class="card pad"><div class="hint" style="color:#c2760a;">Not found as an enabled product ad (${r.notFound.length}): ${esc(r.notFound.join(', '))}</div></div>`:''}
       <div class="card pad">
@@ -3964,7 +3968,7 @@ function renderProducts(){
   // regardless of how bad its numbers look; handle it deliberately instead of via the mass auto-pause.
   const enabledAdsByCamp={};
   DATA.productAds.forEach(p=>{ if(p.product===S.product && p.state==='enabled') enabledAdsByCamp[p.campaignId]=(enabledAdsByCamp[p.campaignId]||0)+1; });
-  const candidates=ads.filter(p=>p.state==='enabled' && enabledCamps.has(p.campaignId) && enabledAdsByCamp[p.campaignId]>1).filter(p=>{
+  const candidates0=ads.filter(p=>p.state==='enabled' && enabledCamps.has(p.campaignId) && enabledAdsByCamp[p.campaignId]>1).filter(p=>{
     if(p.spend<st.pMinSpend) return false;
     const d=derive(agg([p]));
     const gmP=goalCfg();
@@ -3987,6 +3991,12 @@ function renderProducts(){
     const reason=p.orders===0? `${fInt(p.clicks)} clicks, 0 orders` : `ACoS ${fAcos(d.acos)}`;
     return Object.assign({_puid:key, reason},p,d);
   });
+  // SECOND guard (Alex, 1 dec 2026: "mare grija la product pause"): a campaign with several ads where EVERY enabled ad
+  // is flagged would be left with nothing to serve — exactly what pausing its only ad would do. Those campaigns are
+  // skipped entirely here (pause the campaign deliberately if that's the intent) and counted in the hint below.
+  const candByCamp={}; candidates0.forEach(c=>{ candByCamp[c.campaignId]=(candByCamp[c.campaignId]||0)+1; });
+  const allFlaggedCamps=new Set(Object.keys(candByCamp).filter(cid=>candByCamp[cid]>=enabledAdsByCamp[cid]));
+  const candidates=candidates0.filter(c=>!allFlaggedCamps.has(c.campaignId));
   // A manual uncheck must survive a slider tweak, so persistence is keyed on the stable (campaign+adgroup+sku)
   // identity above, not on array position — thresholds add/remove rows but never reorder an existing occurrence.
   const known=st.pauseKnown=st.pauseKnown||{};
@@ -4067,7 +4077,7 @@ function renderProducts(){
         <div class="field"><label>Max Orders</label><input type="number" id="pr-mo" value="${st.pMaxOrders}"></div>
         <div class="field"><label>Min Spend</label><input type="number" id="pr-ms" value="${st.pMinSpend}"></div>
       </div>
-      <div class="hint" style="margin-top:6px;">Flags any product ad matching a rule below, per campaign it runs in — not the aggregated totals above. A campaign's only remaining active product ad is never flagged, even if it matches — pausing it would leave the campaign with nothing to serve. Uncheck any you don't want paused.</div>
+      <div class="hint" style="margin-top:6px;">Flags any product ad matching a rule below, per campaign it runs in — not the aggregated totals above. A campaign's only remaining active product ad is never flagged, even if it matches — pausing it would leave the campaign with nothing to serve. The same goes for a campaign where ALL its active ads would be flagged: it is skipped completely.${allFlaggedCamps.size?` <b style="color:#c2760a;">${allFlaggedCamps.size} campanie(i) sărite: toți anunțurile lor active ar fi ajuns pe pauză.</b>`:''} Uncheck any you don't want paused.</div>
       <div class="tablewrap" style="margin-top:10px;"><table><thead><tr>
         <th class="cellchk"><input type="checkbox" id="pr-selall" ${allChecked?'checked':''}></th>
         <th class="l">Product</th><th class="l">Campaign</th>
@@ -4125,6 +4135,17 @@ function renderProducts(){
 }
 function exportProductsPause(pauseRows, product){
   if(!pauseRows.length){ alert('Nothing to pause with the current selection/thresholds.'); return; }
+  // Last line of defence at export time: no campaign may end up with zero enabled product ads (this also covers rows
+  // that were re-checked by hand). Such campaigns are dropped from the file and reported.
+  const enabledPerCamp={}; DATA.productAds.forEach(p=>{ if(p.product===product && p.state==='enabled') enabledPerCamp[p.campaignId]=(enabledPerCamp[p.campaignId]||0)+1; });
+  const pausePerCamp={}; pauseRows.forEach(r=>{ pausePerCamp[r.campaignId]=(pausePerCamp[r.campaignId]||0)+1; });
+  const wipe=new Set(Object.keys(pausePerCamp).filter(cid=>pausePerCamp[cid]>=(enabledPerCamp[cid]||0)));
+  if(wipe.size){
+    const kept=pauseRows.filter(r=>!wipe.has(r.campaignId));
+    alert(`${wipe.size} campanie(i) ar rămâne fără niciun product ad activ și au fost scoase din fișier (${pauseRows.length-kept.length} rânduri). Dacă vrei să le oprești, pune pe pauză campania, nu anunțurile.`);
+    pauseRows=kept;
+    if(!pauseRows.length) return;
+  }
   const prod=product==='SB'?'Sponsored Brands':'Sponsored Products';
   // Amazon's bulk validator rejects a Product ad Update row without "Ad ID" ("Missing value for column: Ad
   // ID") — SKU + Campaign ID + Ad Group ID alone isn't enough to identify the row anymore.
