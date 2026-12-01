@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-11-25 10:42</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-01 14:42</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -1116,21 +1116,33 @@ function renderNegatives(product){
   src.forEach(s=>{
     const pf=String(s.portfolioName||'(No Portfolio)');
     const key=pf+'|'+s.searchTerm.trim().toLowerCase();
-    if(!termTotals.has(key)) termTotals.set(key,{term:s.searchTerm.trim(), orders:0, sales:0});
-    const e=termTotals.get(key); e.orders+=s.orders; e.sales+=s.sales;
+    if(!termTotals.has(key)) termTotals.set(key,{term:s.searchTerm.trim(), orders:0, sales:0, spend:0});
+    const e=termTotals.get(key); e.orders+=s.orders; e.sales+=s.sales; e.spend+=s.spend;
   });
+  const gm=goalCfg();
   let cand=[...byRowKey.values()].map(s=>{
     const d=derive(agg([s]));
     const pf=String(s.portfolioName||'(No Portfolio)');
     const variant=searchTermVariants(s.searchTerm).map(v=>termTotals.get(pf+'|'+v)).find(v=>v && v.orders>0);
-    return Object.assign({}, s, d, {negated:isNegated(s.campaignId,s.searchTerm,s.adGroupId), variantWarning: variant? {term:variant.term, orders:variant.orders, sales:variant.sales} : null});
+    // "good data" = the variant converts at or under THIS portfolio's ACoS goal — negating the term would drag it down too
+    const variantGood = !!(variant && variant.sales>0 && (variant.spend/variant.sales*100) <= acosGoalFor(pf));
+    return Object.assign({}, s, d, {negated:isNegated(s.campaignId,s.searchTerm,s.adGroupId), variantWarning: variant? {term:variant.term, orders:variant.orders, sales:variant.sales} : null, variantGood});
   })
     .filter(r=>{
+      if(gm.on){
+        // Goal mode: each row judged against its own portfolio's ACoS goal + click threshold
+        const pf=r.portfolioName||'(No Portfolio)', G=acosGoalFor(pf), T=clickThresholdFor(pf);
+        if(r.spend < st.minSpend) return false;
+        const ok = (r.orders===0 && r.clicks>T) || (r.orders>=1 && r.orders<=gm.maxOrders && r.clicks>T && r.acos!==Infinity && r.acos>=G+gm.negPts);
+        if(!ok) return false;
+        if(gm.skipVariants && r.variantGood) return false;
+      } else {
       if(r.clicks < st.clicks) return false;
       if(r.spend < st.minSpend) return false;
       const noConv = r.orders===0;
       const highAcos = r.orders>0 && (r.acos===Infinity || r.acos>st.acos);
       if(!(noConv||highAcos)) return false;
+      }
       if(st.orders==='0' && r.orders!==0) return false;
       if(st.orders==='1' && r.orders<1) return false;
       // A term with bad ACoS but a real pile of orders behind it might be worth keeping despite the ACoS —
@@ -1191,6 +1203,7 @@ function renderNegatives(product){
   const tbl=buildTable({columns:cols,rows:cand,tab,selectable:true,idKey:'_uid',totals,sortDef:{key:'spend',dir:-1},onChange:()=>renderNegatives(product)});
   const spTip = product==='SP';
   $('#app').innerHTML=`
+    ${goalCardHtml('neg')}
     <div class="card pad">
       <h3 class="sectitle">Filter Settings</h3>
       <div class="ctrls">
@@ -1225,6 +1238,7 @@ function renderNegatives(product){
   tbl.wire($('#ng-table'));
   const upd=()=>renderNegatives(product);
   wirePortScope('ng',st,upd);
+  wireGoalCard(upd);
   $('#ng-acos').oninput=debounce(()=>{st.acos=+$('#ng-acos').value||0; upd();},350);
   $('#ng-clicks').oninput=debounce(()=>{st.clicks=+$('#ng-clicks').value||0; upd();},350);
   $('#ng-minspend').oninput=debounce(()=>{st.minSpend=+$('#ng-minspend').value||0; upd();},250);
@@ -1882,7 +1896,15 @@ function renderTargets(product){
   const enabledCamps=optimizableCampaignIds(product);
   const singleKw=singleKwCampaigns(product);
   const src=DATA.targets.filter(t=>t.product===product && t.state==='enabled' && enabledCamps.has(t.campaignId));
+  const gmT=goalCfg();
   let rows=src.map(t=>{ const d=derive(agg([t])); let reason=null;
+    if(gmT.on){
+      // Goal mode: judged against this portfolio's own ACoS goal + click threshold; nothing above maxOrders is touched
+      const G=acosGoalFor(t.portfolioName), Tc=clickThresholdFor(t.portfolioName);
+      if(t.orders===0 && t.clicks>Tc) reason='No Sales';
+      else if(t.orders>=1 && t.orders<=gmT.maxOrders && t.clicks>Tc && (d.acos===Infinity||d.acos>G)) reason='High ACoS';
+      return reason && t.spend>=st.minSpend ? Object.assign({reason},t,d):null;
+    }
     // High ACoS checked FIRST — a target with real orders is never a "No Sales" case, no matter what Max
     // Order is set to, so this must win the tie before "No Sales" gets a chance to mislabel it. Max Order
     // caps this branch too: a target that already converted MORE than Max Order times is doing fine enough
@@ -1921,6 +1943,7 @@ function renderTargets(product){
   ];
   const tbl=buildTable({columns:cols,rows,tab,selectable:true,idKey:'_uid',totals,sortDef:{key:'spend',dir:-1},onChange:()=>renderTargets(product)});
   $('#app').innerHTML=`
+    ${goalCardHtml('tg')}
     <div class="card pad">
       <h3 class="sectitle">Filter Settings</h3>
       <div class="ctrls">
@@ -1960,6 +1983,7 @@ function renderTargets(product){
   $('#tg-reasonf').onchange=e=>{st.reasonFilter=e.target.value; upd();};
   $('#tg-exsup').onchange=e=>{st.exSup=e.target.checked; upd();};
   wirePortScope('tg',st,upd);
+  wireGoalCard(upd);
   $('#tg-camp').oninput=debounce(()=>{st.camp=$('#tg-camp').value; upd();},220);
   $('#tg-dlall').onclick=()=>exportTargetsPause(product,rows);
   $('#tg-pause').onclick=()=>exportTargetsPause(product,rows.filter(r=>sel.has(r._uid)));
@@ -3943,6 +3967,13 @@ function renderProducts(){
   const candidates=ads.filter(p=>p.state==='enabled' && enabledCamps.has(p.campaignId) && enabledAdsByCamp[p.campaignId]>1).filter(p=>{
     if(p.spend<st.pMinSpend) return false;
     const d=derive(agg([p]));
+    const gmP=goalCfg();
+    if(gmP.on){
+      // Goal mode: this portfolio's own ACoS goal + click threshold; "over target" for ads = goal + adOver %
+      const G=acosGoalFor(p.portfolioName), Tc=clickThresholdFor(p.portfolioName);
+      if(p.orders===0) return p.clicks>Tc;
+      return p.orders<=gmP.maxOrders && p.clicks>Tc && (d.acos===Infinity || d.acos>G*(1+gmP.adOver/100));
+    }
     // "0 sales" means exactly that — orders===0, not "at or under Max Orders". Capping THIS branch on Max
     // Orders let a product with real orders and a perfectly good ACoS (e.g. 9-30%, well under threshold)
     // get flagged as "wasted clicks" purely for having few orders, hiding that it's actually converting fine.
@@ -3953,7 +3984,7 @@ function renderProducts(){
   }).map(p=>{
     const d=derive(agg([p]));
     const key=p.campaignId+'|'+p.adGroupId+'|'+(p.sku||p.asin||'');
-    const reason=(p.clicks>=st.pClicks && p.orders===0)? `${fInt(p.clicks)} clicks, 0 orders` : `ACoS ${fAcos(d.acos)}`;
+    const reason=p.orders===0? `${fInt(p.clicks)} clicks, 0 orders` : `ACoS ${fAcos(d.acos)}`;
     return Object.assign({_puid:key, reason},p,d);
   });
   // A manual uncheck must survive a slider tweak, so persistence is keyed on the stable (campaign+adgroup+sku)
@@ -4024,6 +4055,7 @@ function renderProducts(){
       ${kpi('Overall ACoS',fAcos(tot.acos),'amber')}${kpi('Total Orders',fInt(tot.orders))}${kpi('Impressions',fInt(tot.impressions))}
       ${kpi('Clicks',fInt(tot.clicks))}${kpi('CTR',fPct(tot.ctr))}${kpi('CVR',fPct(tot.cvr))}${kpi('CPA',fMoney(tot.cpa))}
     </div>
+    ${goalCardHtml('pa')}
     <div class="card pad">
       <div class="rowbar"><h3 class="sectitle" style="margin:0;">Underperforming Products (${candidates.length})</h3>
         <div class="field"><label>Filter by Portfolio</label><select id="pr-port">${portOptions(st.port)}</select></div>
@@ -4068,6 +4100,7 @@ function renderProducts(){
         <button class="btn grad" id="pr-enable" ${enableRows.length?'':'disabled'}>Export Enable (${enableRows.length})</button>
       </div>
     </div>`;
+  wireGoalCard(renderProducts);
   $('#pr-port').onchange=e=>{st.port=e.target.value; renderProducts();};
   $('#pr-camp').onchange=e=>{st.camp=e.target.value; renderProducts();};
   const bind=(id,key,parse)=>{ const el=$('#'+id); if(el) el.oninput=debounce(()=>{ st[key]=parse(el.value); renderProducts(); },200); };
@@ -4847,6 +4880,49 @@ function clickThresholdFor(portfolioName){
   if(pst.portfolioThresholds===undefined) pst.portfolioThresholds={};
   const t=pst.portfolioThresholds[portfolioName||'(No Portfolio)'];
   return (t && t>0) ? t : (pst.butlerMinClicks||7);
+}
+/* ---- "Goal mode" for Negatives / Targets / Product ads (Alex, 1 dec 2026) ----
+   Instead of typing click / ACoS numbers per tab, every row is judged against ITS OWN portfolio's ACoS goal and click
+   threshold (the same two numbers Butler calls acosGoal / threshold), with guards so a good account isn't shaken:
+     • 0 orders and clicks > threshold                                   → act
+     • 1..maxOrders orders and ACoS far over goal (and clicks > threshold) → act
+     • more than maxOrders orders                                        → never touched
+     • Negatives only: a plural/singular variant of the term with good data (ACoS <= goal) → skipped */
+function goalCfg(){
+  const c=stFor('goalcfg');
+  if(c.on===undefined) c.on=true;
+  if(c.maxOrders===undefined) c.maxOrders=5;
+  if(c.negPts===undefined) c.negPts=10;          // Negatives: ACoS >= goal + 10 percentage points (goal 30 -> 40%)
+  if(c.adOver===undefined) c.adOver=25;          // Product ads: ACoS > goal + 25 %
+  if(c.skipVariants===undefined) c.skipVariants=true;
+  return c;
+}
+function goalCardHtml(kind){
+  const c=goalCfg(), pst=goalTiers(); const T=pst.butlerMinClicks||7;
+  const num=(id,label,val)=>`<div class="field"><label>${label}</label><input type="number" id="${id}" min="0" value="${val}" style="width:90px;"></div>`;
+  const desc = kind==='neg'
+    ? `Neagă un search term dacă: <b>0 comenzi și clicks &gt; threshold</b>, sau <b>1–${c.maxOrders} comenzi, ACoS ≥ țintă + ${c.negPts} p.p. și clicks &gt; threshold</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic${c.skipVariants?'; se sare și un termen al cărui plural/singular are date bune (ACoS ≤ țintă)':''}.`
+    : kind==='tg'
+    ? `Pauză dacă: <b>0 comenzi și clicks &gt; threshold</b>, sau <b>1–${c.maxOrders} comenzi, ACoS &gt; țintă și clicks &gt; threshold</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic.`
+    : `Pauză dacă: <b>0 comenzi și clicks &gt; threshold</b>, sau <b>1–${c.maxOrders} comenzi, ACoS &gt; țintă + ${c.adOver}% și clicks &gt; threshold</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic.`;
+  return `<div class="card pad">
+    <h3 class="sectitle">Mod țintă (ACoS țintă + threshold per portofoliu)</h3>
+    <div class="ctrls">
+      <label class="fitem" style="flex-direction:row;gap:8px;font-size:13.5px;font-weight:600;align-self:end;padding-bottom:8px;"><input type="checkbox" id="gm-on" ${c.on?'checked':''}> Activ</label>
+      ${num('gm-maxo','Nu atinge peste (comenzi)',c.maxOrders)}
+      ${kind==='neg'?num('gm-pts','ACoS ≥ țintă + (p.p.)',c.negPts)+`<label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Amazon neagă și pluralul/singularul. Dacă varianta are comenzi cu ACoS ≤ țintă, termenul nu se mai neagă."><input type="checkbox" id="gm-var" ${c.skipVariants?'checked':''}> Sari termenii cu plural/singular bun</label>`:''}
+      ${kind==='pa'?num('gm-ad','Peste țintă cu (%)',c.adOver):''}
+    </div>
+    <div class="hint" style="margin-top:6px;">${desc}<br>Ținta și threshold-ul se iau per portofoliu din Bid Optimizer (implicit acum: țintă ${pst.acosGoal}%, threshold ${T} clicks). Cât e activ, câmpurile manuale de clicks / ACoS de mai jos sunt ignorate.</div>
+  </div>`;
+}
+function wireGoalCard(rerender){
+  const c=goalCfg(); const on=(id,fn)=>{ const el=$('#'+id); if(el) el.onchange=fn; };
+  on('gm-on',e=>{ c.on=e.target.checked; rerender(); });
+  on('gm-maxo',e=>{ c.maxOrders=Math.max(0,+e.target.value||0); rerender(); });
+  on('gm-pts',e=>{ c.negPts=Math.max(0,+e.target.value||0); rerender(); });
+  on('gm-ad',e=>{ c.adOver=Math.max(0,+e.target.value||0); rerender(); });
+  on('gm-var',e=>{ c.skipVariants=e.target.checked; rerender(); });
 }
 // Classifies every portfolio into New/Low Data, Underperformer, or Mature using only what's already in this
 // file (clicks and CVR) — no real launch date available, so click volume is the stand-in for "new or tiny".
