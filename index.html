@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 17:36</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 17:44</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -3007,11 +3007,24 @@ function moveSearchTerms(q){
    with an ASIN that is not in the table, and campaigns with no ASIN are left alone and counted. */
 const ASIN_G=/B0[A-Z0-9]{8}/g;
 function moveMapFromSheet(ws){
-  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}); if(!aoa.length) return null;
-  const hi=aoa.findIndex(r=>r.some(c=>/parent/i.test(String(c))&&/asin/i.test(String(c))) && r.some(c=>/child/i.test(String(c))&&/asin/i.test(String(c))));
-  if(hi<0) return null;
-  const H=aoa[hi].map(String); const pc=H.findIndex(h=>/parent/i.test(h)&&/asin/i.test(h)), cc=H.findIndex(h=>/child/i.test(h)&&/asin/i.test(h));
-  let fc=H.findIndex(h=>/portfolio|portof/i.test(h)); if(fc<0) fc=pc>0?pc-1:-1;       // no header? the column just left of the parent column
+  let aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}); if(!aoa.length) return null;
+  // a CSV saved with ";" / tab (Excel in Romanian does this) can land entirely in column A — split it back into columns
+  if(aoa.every(r=>r.filter(c=>String(c).trim()!=='').length<=1) && aoa.some(r=>/[;\t]/.test(String(r[0]||'')))) aoa=aoa.map(r=>String(r[0]||'').split(/[;\t]/));
+  const norm=s=>String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+  const isPar=h=>/parent|parinte/.test(norm(h)), isChd=h=>/child|copil|varia/.test(norm(h));
+  let hi=aoa.findIndex(r=>r.some(isPar) && r.some(isChd));
+  let pc=-1, cc=-1, H=[];
+  if(hi>=0){ H=aoa[hi].map(String);
+    pc=H.findIndex(h=>isPar(h)&&/asin/.test(norm(h))); if(pc<0) pc=H.findIndex(isPar);
+    cc=H.findIndex(h=>isChd(h)&&/asin/.test(norm(h))); if(cc<0) cc=H.findIndex(isChd); }
+  if(pc<0||cc<0||pc===cc){
+    // no usable header: take the first row that has two ASINs side by side — first = parent, next = child, header = the row above
+    const A=c=>/^B0[A-Z0-9]{8}$/.test(String(c).trim().toUpperCase());
+    hi=-1; pc=-1; cc=-1;
+    for(let i=0;i<aoa.length && pc<0;i++){ const r=aoa[i]; const idx=r.map((c,j)=>A(c)?j:-1).filter(j=>j>=0); if(idx.length>=2){ pc=idx[0]; cc=idx[1]; hi=i-1; } }
+    if(pc<0) return null; H=hi>=0? aoa[hi].map(String) : [];
+  }
+  let fc=H.findIndex(h=>/portfolio|portof/.test(norm(h))); if(fc<0) fc=pc>0?pc-1:-1;       // no header? the column just left of the parent column
   const out=[]; let pf='', par='';
   aoa.slice(hi+1).forEach(r=>{
     const p=(String(r[pc]).toUpperCase().match(ASIN_G)||[])[0]||par, ch=(String(r[cc]).toUpperCase().match(ASIN_G)||[])[0];
