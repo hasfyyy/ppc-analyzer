@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 18:16</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 18:24</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -3194,8 +3194,12 @@ function renderMoveCampaigns(){
         <div class="field grow"><label>…sau lipește rândurile (portofoliu, părinte, copil)</label><textarea id="mv-maptext" rows="2" style="width:100%;font-family:monospace;" placeholder="Portofoliu&#9;B0PARENT01&#9;B0CHILD001"></textarea></div>
         <div class="field" style="align-self:end;"><button class="btn ghost" id="mv-mapuse">Folosește</button> ${st.mapRows&&st.mapRows.length?'<button class="btn ghost" id="mv-mapclear">Șterge tabelul</button>':''}</div>
       </div>
-      ${mp?`<div class="hint" style="margin-top:8px;">Tabel: <b>${fInt(st.mapRows.length)}</b> rânduri, <b>${fInt(new Set(st.mapRows.map(r=>r.parent)).size)}</b> părinți. Din ${fInt(pool.length)} campanii active: <b style="color:#15803d;">${fInt(mp.move.length)} de mutat</b> · ${fInt(mp.already)} deja în portofoliul lor · <b style="color:#c2760a;">${fInt(mp.mixed.length)} mixte</b> · ${fInt(mp.unmapped.length)} cu ASIN care nu e în tabel${mp.partial.length?` (din care <b>${fInt(mp.partial.length)}</b> ating produsele tale)`:''} · ${fInt(mp.noProduct)} fără ASIN (nicio reclamă activă în bulk și niciun ASIN în nume).${mp.partial.length?`<br><span style="color:#c2760a;">ASIN-uri care apar împreună cu produsele tale dar lipsesc din tabel — dacă sunt copii ai unui părinte de-al tău, adaugă-i și campaniile lor se mută: <b>${esc([...mp.unknown.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([a,n])=>a+' ('+n+')').join(', '))}</b></span>`:''}${mp.missing.size?` <b style="color:#dc2626;">Portofolii negăsite în cont: ${esc([...mp.missing.entries()].slice(0,6).map(([k,n])=>k+' ('+n+')').join('; '))}${mp.missing.size>6?'…':''}</b>`:''}</div>
+      ${mp?`<div class="hint" style="margin-top:8px;">${(()=>{ let m=null; try{ m=JSON.parse(localStorage.getItem('ppc_move_map_meta_v1')||'null'); }catch(_){} return `<span style="color:#6b7280;">Tabel salvat în acest browser${m?` (${esc(m.label)}, ${esc(new Date(m.at).toLocaleString())})`:''} — se încarcă singur la fiecare deschidere; „Șterge tabelul" îl scoate. Dacă lucrezi pe alt cont, șterge-l sau încarcă altul.</span><br>`; })()}Tabel: <b>${fInt(st.mapRows.length)}</b> rânduri, <b>${fInt(new Set(st.mapRows.map(r=>r.parent)).size)}</b> părinți. Din ${fInt(pool.length)} campanii active: <b style="color:#15803d;">${fInt(mp.move.length)} de mutat</b> · ${fInt(mp.already)} deja în portofoliul lor · <b style="color:#c2760a;">${fInt(mp.mixed.length)} mixte</b> · ${fInt(mp.unmapped.length)} cu ASIN care nu e în tabel${mp.partial.length?` (din care <b>${fInt(mp.partial.length)}</b> ating produsele tale)`:''} · ${fInt(mp.noProduct)} fără ASIN (nicio reclamă activă în bulk și niciun ASIN în nume).${mp.partial.length?`<br><span style="color:#c2760a;">ASIN-uri care apar împreună cu produsele tale dar lipsesc din tabel — dacă sunt copii ai unui părinte de-al tău, adaugă-i și campaniile lor se mută: <b>${esc([...mp.unknown.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([a,n])=>a+' ('+n+')').join(', '))}</b></span>`:''}${mp.missing.size?` <b style="color:#dc2626;">Portofolii negăsite în cont: ${esc([...mp.missing.entries()].slice(0,6).map(([k,n])=>k+' ('+n+')').join('; '))}${mp.missing.size>6?'…':''}</b>`:''}</div>
         <div class="tablewrap" style="margin-top:8px;max-height:240px;overflow:auto;"><table><thead><tr><th class="l">Portofoliu țintă</th><th>De mutat</th><th>Deja acolo</th></tr></thead><tbody>${[...mp.byPf.values()].sort((a,b)=>b.move-a.move).map(x=>`<tr><td class="l">${esc(x.name)}</td><td>${fInt(x.move)}</td><td>${fInt(x.already)}</td></tr>`).join('')||'<tr><td colspan="3" class="l" style="color:#9aa3af;">Nimic de arătat.</td></tr>'}</tbody></table></div>
+        <details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12.5px;">Vezi fiecare campanie care se mută (${fInt(mp.move.length)}) — verifică înainte de export</summary>
+          <div class="hint" style="margin:6px 0;">„Bază" arată pe ce s-a decis produsul: <b>anunțuri</b> = anunțurile active din bulk; <b>doar nume</b> = campania nu are anunțuri în bulk (de obicei SB), deci s-a ținut cont doar de ASIN-ul din nume.</div>
+          <div class="tablewrap" style="max-height:340px;overflow:auto;"><table><thead><tr><th class="l">Tip</th><th class="l">Campanie</th><th class="l">ASIN(s)</th><th class="l">Bază</th><th class="l">Acum în</th><th class="l">Se mută în</th></tr></thead><tbody>${mp.move.map(({r,tgt})=>{ const hasAds=DATA.productAds.some(a=>a.campaignId===r.campaignId && a.state==='enabled' && a.asin); const cur=(pfs.find(p=>p.id===String(r.portfolioId||''))||{}).name||r.portfolioName||'(fără portofoliu)'; return `<tr><td class="l">${esc(r.product)}</td><td class="l">${esc(r.campaignName)}</td><td class="l">${esc((r.asinsOwn||[]).join(', '))}</td><td class="l">${hasAds?'anunțuri':'<span style="color:#c2760a;">doar nume</span>'}</td><td class="l">${esc(cur)}</td><td class="l">${esc(tgt.name)}</td></tr>`; }).join('')}</tbody></table></div>
+        </details>
         <div class="rowbar" style="margin-top:8px;"><span class="countnote">${mp.mixed.length?`Exemple mixte: ${esc(mp.mixed.slice(0,3).map(c=>c.campaignName).join(' · ').slice(0,200))}`:''}</span><div class="spacer"></div><button class="btn grad" id="mv-mapexport" ${mp.move.length?'':'disabled'}>Export Move (${fInt(mp.move.length)})</button></div>`:''}
     </div>`;
   $('#app').innerHTML=`
@@ -3238,17 +3242,17 @@ function renderMoveCampaigns(){
   $('#mv-all').onchange=e=>{ st.showAll=e.target.checked; renderMoveCampaigns(); };
   $('#mv-solo').onchange=e=>{ st.solo=e.target.checked; renderMoveCampaigns(); };
   // ---- move by mapping table ----
-  const saveMap=rows=>{ st.mapRows=rows; try{ localStorage.setItem('ppc_move_map_v1',JSON.stringify(rows)); }catch(_){}
+  const saveMap=(rows,label)=>{ st.mapRows=rows; try{ localStorage.setItem('ppc_move_map_v1',JSON.stringify(rows)); localStorage.setItem('ppc_move_map_meta_v1',JSON.stringify({label:label||'lipit',at:new Date().toISOString()})); }catch(_){}
     // the same rows also teach the parent→children map used by "single product only" and by the Audit tab
     const pm={}; rows.forEach(r=>{ const e=pm[r.parent]||(pm[r.parent]={title:'',kids:[]}); if(r.child!==r.parent && !e.kids.includes(r.child)) e.kids.push(r.child); });
     const au=stFor('audit'); au.parentMap=Object.assign({}, au.parentMap||{}, pm); try{ localStorage.setItem('ppc_audit_parents_v1',JSON.stringify(au.parentMap)); }catch(_){}
     renderMoveCampaigns(); };
   $('#mv-mapfile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const rd=new FileReader();
     rd.onload=ev=>{ try{ const wb=XLSX.read(ev.target.result,{type:'array'}); let rows=null; for(const n of wb.SheetNames){ rows=moveMapFromSheet(wb.Sheets[n]); if(rows) break; }
-      if(!rows){ alert('Nu găsesc coloanele „(Parent) ASIN" și „(Child) ASIN" în fișier.'); return; } saveMap(rows); }catch(err){ alert('Nu pot citi fișierul: '+err.message); } };
+      if(!rows){ alert('Nu găsesc coloanele „Parent" și „Child" (sau două coloane de ASIN-uri) în fișier.'); return; } saveMap(rows,f.name); }catch(err){ alert('Nu pot citi fișierul: '+err.message); } };
     rd.readAsArrayBuffer(f); };
-  $('#mv-mapuse').onclick=()=>{ const rows=moveMapFromText($('#mv-maptext').value); if(!rows){ alert('Lipește cel puțin o linie cu un ASIN părinte și un ASIN copil.'); return; } saveMap(rows); };
-  const mc=$('#mv-mapclear'); if(mc) mc.onclick=()=>{ st.mapRows=null; try{ localStorage.removeItem('ppc_move_map_v1'); }catch(_){} renderMoveCampaigns(); };
+  $('#mv-mapuse').onclick=()=>{ const rows=moveMapFromText($('#mv-maptext').value); if(!rows){ alert('Lipește cel puțin o linie cu un ASIN părinte și un ASIN copil.'); return; } saveMap(rows,'lipit'); };
+  const mc=$('#mv-mapclear'); if(mc) mc.onclick=()=>{ st.mapRows=null; try{ localStorage.removeItem('ppc_move_map_v1'); localStorage.removeItem('ppc_move_map_meta_v1'); }catch(_){} renderMoveCampaigns(); };
   const me=$('#mv-mapexport'); if(me) me.onclick=()=>{ if(mp) exportMovesMulti(mp.move); };
   $('#mv-pmap-save').onclick=()=>{ const map=auditParentsFromText($('#mv-pmap').value); if(!map){ alert('Lipește cel puțin o linie cu un ASIN părinte urmat de copiii lui.'); return; }
     const au=stFor('audit'); au.parentMap=Object.assign({}, au.parentMap||{}, map);
