@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 17:44</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 18:16</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -3057,11 +3057,16 @@ function movePlanFromMap(rows, pool, pfs){
   const resolve=(name,parent)=>{                                   // sheet name -> real portfolio (exact name, else the only portfolio carrying the parent ASIN)
     const ex=pfs.filter(p=>norm(p.name)===norm(name)); if(ex.length===1) return ex[0];
     const byAsin=pfs.filter(p=>p.name.toUpperCase().includes(parent)); return byAsin.length===1? byAsin[0] : null; };
-  const res={move:[], already:0, mixed:[], unmapped:[], noProduct:0, missing:new Map(), byPf:new Map()};
+  const res={move:[], already:0, mixed:[], unmapped:[], noProduct:0, missing:new Map(), byPf:new Map(), partial:[], unknown:new Map()};
   pool.forEach(c=>{
     const own=c.asinsOwn||[]; if(!own.length){ res.noProduct++; return; }
     const parents=own.map(a=>parentOf.get(a));
-    if(parents.some(p=>!p)){ res.unmapped.push(c); return; }
+    if(parents.some(p=>!p)){
+      res.unmapped.push(c);
+      // "partial" = touches a product from the table but also holds ASIN(s) the table doesn't know — usually a child that is
+      // missing from the table (add it and the campaign moves); the unknown ASINs are counted so they can be added.
+      if(own.some(a=>parentOf.has(a))){ res.partial.push(c); own.forEach(a=>{ if(!parentOf.has(a)) res.unknown.set(a,(res.unknown.get(a)||0)+1); }); }
+      return; }
     const names=new Set(parents.map(p=>norm(pfOfParent.get(p)||'')));
     if(names.size>1){ res.mixed.push(c); return; }
     const parent=parents[0], tgt=resolve(pfOfParent.get(parent)||'',parent);
@@ -3189,7 +3194,7 @@ function renderMoveCampaigns(){
         <div class="field grow"><label>…sau lipește rândurile (portofoliu, părinte, copil)</label><textarea id="mv-maptext" rows="2" style="width:100%;font-family:monospace;" placeholder="Portofoliu&#9;B0PARENT01&#9;B0CHILD001"></textarea></div>
         <div class="field" style="align-self:end;"><button class="btn ghost" id="mv-mapuse">Folosește</button> ${st.mapRows&&st.mapRows.length?'<button class="btn ghost" id="mv-mapclear">Șterge tabelul</button>':''}</div>
       </div>
-      ${mp?`<div class="hint" style="margin-top:8px;">Tabel: <b>${fInt(st.mapRows.length)}</b> rânduri, <b>${fInt(new Set(st.mapRows.map(r=>r.parent)).size)}</b> părinți. Din ${fInt(pool.length)} campanii active: <b style="color:#15803d;">${fInt(mp.move.length)} de mutat</b> · ${fInt(mp.already)} deja în portofoliul lor · <b style="color:#c2760a;">${fInt(mp.mixed.length)} mixte</b> · ${fInt(mp.unmapped.length)} cu ASIN care nu e în tabel · ${fInt(mp.noProduct)} fără ASIN.${mp.missing.size?` <b style="color:#dc2626;">Portofolii negăsite în cont: ${esc([...mp.missing.entries()].slice(0,6).map(([k,n])=>k+' ('+n+')').join('; '))}${mp.missing.size>6?'…':''}</b>`:''}</div>
+      ${mp?`<div class="hint" style="margin-top:8px;">Tabel: <b>${fInt(st.mapRows.length)}</b> rânduri, <b>${fInt(new Set(st.mapRows.map(r=>r.parent)).size)}</b> părinți. Din ${fInt(pool.length)} campanii active: <b style="color:#15803d;">${fInt(mp.move.length)} de mutat</b> · ${fInt(mp.already)} deja în portofoliul lor · <b style="color:#c2760a;">${fInt(mp.mixed.length)} mixte</b> · ${fInt(mp.unmapped.length)} cu ASIN care nu e în tabel${mp.partial.length?` (din care <b>${fInt(mp.partial.length)}</b> ating produsele tale)`:''} · ${fInt(mp.noProduct)} fără ASIN (nicio reclamă activă în bulk și niciun ASIN în nume).${mp.partial.length?`<br><span style="color:#c2760a;">ASIN-uri care apar împreună cu produsele tale dar lipsesc din tabel — dacă sunt copii ai unui părinte de-al tău, adaugă-i și campaniile lor se mută: <b>${esc([...mp.unknown.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([a,n])=>a+' ('+n+')').join(', '))}</b></span>`:''}${mp.missing.size?` <b style="color:#dc2626;">Portofolii negăsite în cont: ${esc([...mp.missing.entries()].slice(0,6).map(([k,n])=>k+' ('+n+')').join('; '))}${mp.missing.size>6?'…':''}</b>`:''}</div>
         <div class="tablewrap" style="margin-top:8px;max-height:240px;overflow:auto;"><table><thead><tr><th class="l">Portofoliu țintă</th><th>De mutat</th><th>Deja acolo</th></tr></thead><tbody>${[...mp.byPf.values()].sort((a,b)=>b.move-a.move).map(x=>`<tr><td class="l">${esc(x.name)}</td><td>${fInt(x.move)}</td><td>${fInt(x.already)}</td></tr>`).join('')||'<tr><td colspan="3" class="l" style="color:#9aa3af;">Nimic de arătat.</td></tr>'}</tbody></table></div>
         <div class="rowbar" style="margin-top:8px;"><span class="countnote">${mp.mixed.length?`Exemple mixte: ${esc(mp.mixed.slice(0,3).map(c=>c.campaignName).join(' · ').slice(0,200))}`:''}</span><div class="spacer"></div><button class="btn grad" id="mv-mapexport" ${mp.move.length?'':'disabled'}>Export Move (${fInt(mp.move.length)})</button></div>`:''}
     </div>`;
