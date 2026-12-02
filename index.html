@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-01 14:48</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 17:25</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -3001,19 +3001,32 @@ function moveSearchTerms(q){
   const out=[]; String(q||'').replace(/(-?)"([^"]+)"|(-?)(\S+)/g,(m,n1,p1,n2,p2)=>{ const neg=!!(n1||n2); const t=String(p1||p2||'').toLowerCase().trim(); if(t) out.push({neg,t}); return m; });
   return out;
 }
+// child ASIN -> parent ASIN (a parent maps to itself), from the same sources the Audit tab uses: Sellerboard group-by-parent
+// export, Business Report, or lines pasted by hand (saved in localStorage). pl.n = how many parents are known.
+function parentLookup(){
+  const au=stFor('audit'); let local=null; try{ local=JSON.parse(localStorage.getItem('ppc_audit_parents_v1')||'null'); }catch(_){}
+  const pmap=Object.assign({}, (au.sb&&au.sb.parents)||{}, (au.biz&&au.biz.parents)||{}, local||{}, au.parentMap||{});
+  const m=new Map(); Object.keys(pmap).forEach(p=>{ m.set(p,p); (pmap[p].kids||[]).forEach(k=>m.set(k,p)); });
+  return {m, n:Object.keys(pmap).length};
+}
 function moveCampaignPool(){
   // one entry per campaign (Amazon lists an SB campaign on two sheets); the ASINs come from its product ads / creative
   const asinBy=new Map();
   DATA.productAds.forEach(a=>{ if(!a.campaignId) return; if(!asinBy.has(a.campaignId)) asinBy.set(a.campaignId,new Set()); if(a.asin) asinBy.get(a.campaignId).add(String(a.asin).toUpperCase()); });
+  const asinOwnBy=new Map();
+  DATA.productAds.forEach(a=>{ if(!a.campaignId || !a.asin || a.state!=='enabled') return; if(!asinOwnBy.has(a.campaignId)) asinOwnBy.set(a.campaignId,new Set()); asinOwnBy.get(a.campaignId).add(String(a.asin).toUpperCase()); });
   const by=new Map();
   DATA.campaigns.forEach(c=>{
     const prev=by.get(c.campaignId);
     if(prev){ prev.multi=prev.multi||/multi/i.test(c.sheet||''); return; }
     const asins=new Set(asinBy.get(c.campaignId)||[]);
-    (String(c.campaignName||'').match(/B0[A-Z0-9]{8}/ig)||[]).forEach(a=>asins.add(a.toUpperCase()));
+    // "Own" products = what the campaign really advertises: its ENABLED product ads + the ASIN(s) written in its name.
+    // (The portfolio name and paused ads still make a campaign searchable, but they don't make it a mixed campaign.)
+    const own=new Set(asinOwnBy.get(c.campaignId)||[]);
+    (String(c.campaignName||'').match(/B0[A-Z0-9]{8}/ig)||[]).forEach(a=>{ asins.add(a.toUpperCase()); own.add(a.toUpperCase()); });
     (String(c.portfolioName||'').match(/B0[A-Z0-9]{8}/ig)||[]).forEach(a=>asins.add(a.toUpperCase()));
     const pfName=c.portfolioName || (DATA.portfolios.find(p=>p.id===String(c.portfolioId||'').trim())||{}).name || '';
-    const e=Object.assign({},c,{_uid:c.campaignId, portfolioName:pfName, asins:[...asins], multi:/multi/i.test(c.sheet||'')});
+    const e=Object.assign({},c,{_uid:c.campaignId, portfolioName:pfName, asins:[...asins], asinsOwn:[...own], multi:/multi/i.test(c.sheet||'')});
     e._blob=[c.campaignName,c.portfolioName||'(No Portfolio)',c.campaignId,c.portfolioId,c.product,c.targetingType,c.state,c.biddingStrategy,e.asins.join(' ')].join(' | ').toLowerCase();
     by.set(c.campaignId,e);
   });
@@ -3028,12 +3041,32 @@ function renderMoveCampaigns(){
   const st=stFor('movecamp');
   if(st.q===undefined) st.q=''; if(st.mode===undefined) st.mode='all'; if(st.prod===undefined) st.prod='all'; if(st.target===undefined) st.target='';
   const terms=moveSearchTerms(st.q);
+  if(st.solo===undefined) st.solo=true;
   const pool=moveCampaignPool();
+  // ASINs typed in the search box. With "single product only" on, those ASINs act as ONE product set: a campaign is
+  // found if it touches any of them, and kept only if everything it advertises is inside that set (no other products).
+  const isAsinTok=t=>/^b0[a-z0-9]{8}$/i.test(t.t);
+  // "Product" = parent ASIN: all children of one parent count as the same product, so a campaign with several
+  // variations of YOUR product is fine; only products from a different parent make it "mixed". An ASIN with no
+  // parent mapping is its own product (map comes from the Audit tab: Sellerboard / Business Report / pasted lines).
+  const pl=parentLookup(); const pk=a=>pl.m.get(a)||a;
+  const typedAsins=terms.filter(t=>!t.neg && isAsinTok(t)).map(t=>t.t.toUpperCase());
+  const asinSet=new Set(typedAsins.map(pk));       // = the set of PRODUCTS (parents) being searched
+  const unmapped=typedAsins.filter(a=>!pl.m.has(a));
+  const useSolo=!!st.solo && asinSet.size>0;
+  let mixedSkipped=0;
   let rows=pool.filter(c=>{
     if(st.prod!=='all' && c.product!==st.prod) return false;
     const pos=terms.filter(t=>!t.neg), neg=terms.filter(t=>t.neg);
     if(neg.some(t=>c._blob.includes(t.t))) return false;
     if(!pos.length) return !!terms.length || st.showAll;       // nothing typed: show nothing until asked
+    if(useSolo){
+      if(!c.asins.some(a=>asinSet.has(pk(a)))) return false;   // touches none of the searched products
+      const others=pos.filter(t=>!isAsinTok(t));
+      if(others.length && !(st.mode==='any'? others.some(t=>c._blob.includes(t.t)) : others.every(t=>c._blob.includes(t.t)))) return false;
+      if(c.asinsOwn.some(a=>!asinSet.has(pk(a)))){ mixedSkipped++; return false; }   // also advertises a product from ANOTHER parent → mixed
+      return true;
+    }
     return st.mode==='any'? pos.some(t=>c._blob.includes(t.t)) : pos.every(t=>c._blob.includes(t.t));
   });
   const sel=selFor('movecamp');
@@ -3051,6 +3084,7 @@ function renderMoveCampaigns(){
     {key:'product',label:'Type',l:true,type:'text'},
     {key:'portfolioName',label:'Current portfolio',l:true,type:'text',cell:r=>esc(r.portfolioName||'(No Portfolio)')},
     {key:'asinsTxt',label:'ASIN(s)',l:true,noSort:true,cell:r=>esc(r.asins.slice(0,3).join(', ')+(r.asins.length>3?' …':''))},
+    {key:'nOwn',label:'Products',noSort:true,cell:r=>{ const keys=new Set((r.asinsOwn||[]).map(pk)); const n=keys.size; const mixed=asinSet.size && [...keys].some(k=>!asinSet.has(k)); return mixed?`<span class="badge" style="background:#fef3e2;color:#c2760a;" title="Advertises products from another parent than the ASIN(s) searched">${n} · mixed</span>`:String(n||'—'); }},
     {key:'spend',label:'Spend',type:'money',fmtTotal:t=>fMoney(t.spend)},
     {key:'sales',label:'Sales',type:'money',cls:()=>'num-green',fmtTotal:t=>fMoney(t.sales)},
     {key:'orders',label:'Orders',type:'int',fmtTotal:t=>fInt(t.orders)},
@@ -3066,7 +3100,13 @@ function renderMoveCampaigns(){
         <div class="field"><label>Match</label><select id="mv-mode"><option value="all" ${st.mode==='all'?'selected':''}>All words</option><option value="any" ${st.mode==='any'?'selected':''}>Any word</option></select></div>
         <div class="field"><label>Type</label><select id="mv-prod"><option value="all">SP + SB + SD</option>${['SP','SB','SD'].map(x=>`<option ${st.prod===x?'selected':''}>${x}</option>`).join('')}</select></div>
         <label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;"><input type="checkbox" id="mv-all" ${st.showAll?'checked':''}> Show all campaigns</label>
+        <label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Se aplică doar când scrii unul sau mai mulți ASIN-i. Ținem campaniile care fac reclamă DOAR la acești ASIN-i (anunțuri active + ASIN-ul din nume); cele care mai au și alte produse sunt sărite."><input type="checkbox" id="mv-solo" ${st.solo?'checked':''}> Doar campaniile cu produsul/produsele căutate (sari peste cele mixte)</label>
       </div>
+      ${useSolo?`<div class="hint" style="margin-top:6px;">Produse (părinți) căutate: <b>${esc([...asinSet].join(', '))}</b>. ${mixedSkipped?`<b style="color:#c2760a;">${fInt(mixedSkipped)} campanie(i) mixte sărite</b> — au și produse de la alt părinte. Debifează „Doar campaniile cu produsul…" ca să le vezi.`:'Nicio campanie mixtă găsită.'} Mai multe variații ale aceluiași părinte sunt considerate același produs.${unmapped.length?` <span style="color:#c2760a;">${unmapped.length} ASIN(s) fără părinte cunoscut (${esc(unmapped.slice(0,4).join(', '))}${unmapped.length>4?'…':''}) — sunt tratați ca produs separat; adaugă maparea mai jos dacă au frați.</span>`:''}</div>`:''}
+      <details style="margin-top:8px;"${pl.n?'':' open'}><summary style="cursor:pointer;font-size:12.5px;">Mapare părinte → copii (${fInt(pl.n)} părinți cunoscuți; aceeași ca în tab-ul Audit)</summary>
+        <div class="ctrls" style="margin-top:8px;"><div class="field grow"><label>Lipește câte o linie: ASIN părinte urmat de copiii lui</label><textarea id="mv-pmap" rows="3" style="width:100%;font-family:monospace;" placeholder="B0PARENT01 B0CHILD001 B0CHILD002 …"></textarea></div>
+        <div class="field" style="align-self:end;"><button class="btn ghost" id="mv-pmap-save">Salvează maparea</button></div></div>
+      </details>
       <div class="hint" style="margin-top:6px;">Searches name, portfolio, Campaign ID, ASIN(s) and type of every campaign loaded (only enabled campaigns are loaded from the bulk). ${rows.length? `<b>${fInt(rows.length)}</b> found in:` : ''} ${pfChips}</div>
     </div>
     <div class="card pad">
@@ -3089,6 +3129,11 @@ function renderMoveCampaigns(){
   $('#mv-mode').onchange=e=>{ st.mode=e.target.value; renderMoveCampaigns(); };
   $('#mv-prod').onchange=e=>{ st.prod=e.target.value; renderMoveCampaigns(); };
   $('#mv-all').onchange=e=>{ st.showAll=e.target.checked; renderMoveCampaigns(); };
+  $('#mv-solo').onchange=e=>{ st.solo=e.target.checked; renderMoveCampaigns(); };
+  $('#mv-pmap-save').onclick=()=>{ const map=auditParentsFromText($('#mv-pmap').value); if(!map){ alert('Lipește cel puțin o linie cu un ASIN părinte urmat de copiii lui.'); return; }
+    const au=stFor('audit'); au.parentMap=Object.assign({}, au.parentMap||{}, map);
+    try{ localStorage.setItem('ppc_audit_parents_v1',JSON.stringify(au.parentMap)); }catch(_){}
+    renderMoveCampaigns(); };
   $('#mv-target').onchange=e=>{ st.target=e.target.value; renderMoveCampaigns(); };
   $('#mv-selall').onclick=()=>{ rows.forEach(r=>sel.add(r._uid)); renderMoveCampaigns(); };
   $('#mv-clear').onclick=()=>{ sel.clear(); renderMoveCampaigns(); };
