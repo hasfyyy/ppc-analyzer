@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 17:25</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 17:36</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -3001,6 +3001,80 @@ function moveSearchTerms(q){
   const out=[]; String(q||'').replace(/(-?)"([^"]+)"|(-?)(\S+)/g,(m,n1,p1,n2,p2)=>{ const neg=!!(n1||n2); const t=String(p1||p2||'').toLowerCase().trim(); if(t) out.push({neg,t}); return m; });
   return out;
 }
+/* ---- Move by mapping table: portfolio | (Parent) ASIN | (Child) ASIN  (Alex, 2 dec 2026) ----
+   One table says which portfolio each PRODUCT (parent) belongs to. Every campaign whose active ads (+ the ASIN in its name)
+   all belong to products of ONE portfolio is moved there; mixed campaigns (products of different portfolios), campaigns
+   with an ASIN that is not in the table, and campaigns with no ASIN are left alone and counted. */
+const ASIN_G=/B0[A-Z0-9]{8}/g;
+function moveMapFromSheet(ws){
+  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}); if(!aoa.length) return null;
+  const hi=aoa.findIndex(r=>r.some(c=>/parent/i.test(String(c))&&/asin/i.test(String(c))) && r.some(c=>/child/i.test(String(c))&&/asin/i.test(String(c))));
+  if(hi<0) return null;
+  const H=aoa[hi].map(String); const pc=H.findIndex(h=>/parent/i.test(h)&&/asin/i.test(h)), cc=H.findIndex(h=>/child/i.test(h)&&/asin/i.test(h));
+  let fc=H.findIndex(h=>/portfolio|portof/i.test(h)); if(fc<0) fc=pc>0?pc-1:-1;       // no header? the column just left of the parent column
+  const out=[]; let pf='', par='';
+  aoa.slice(hi+1).forEach(r=>{
+    const p=(String(r[pc]).toUpperCase().match(ASIN_G)||[])[0]||par, ch=(String(r[cc]).toUpperCase().match(ASIN_G)||[])[0];
+    const f=fc>=0?String(r[fc]||'').trim():''; if(f) pf=f; if(p) par=p;
+    if(p && ch) out.push({portfolio:pf, parent:p, child:ch});
+  });
+  return out.length? out : null;
+}
+function moveMapFromText(txt){
+  const out=[]; let pf='';
+  const isAsin=s=>/^B0[A-Z0-9]{8}$/.test(String(s).trim().toUpperCase());
+  String(txt||'').split(/\r?\n/).forEach(line=>{
+    // Copied from a sheet = tab-separated columns: [portfolio] [parent] [child]. The portfolio NAME itself usually contains an
+    // ASIN ("03. Body Filler | B074FZWKRY |"), so columns win over scanning the line for the first ASIN.
+    if(line.includes('\t')){
+      const cols=line.split('\t').map(s=>s.trim()); const pi=cols.findIndex(isAsin);
+      if(pi>=0){ const ci=cols.findIndex((c,i)=>i>pi&&isAsin(c)); const f=cols.slice(0,pi).filter(Boolean).join(' ').trim(); if(f) pf=f;
+        if(ci>=0) out.push({portfolio:pf, parent:cols[pi].toUpperCase(), child:cols[ci].toUpperCase()}); return; }
+    }
+    const up=line.toUpperCase(); const a=up.match(ASIN_G)||[]; if(a.length<2) return;
+    const idx=up.indexOf(a[0]); const f=line.slice(0,idx).replace(/[\t,;|]+\s*$/,'').trim(); if(f) pf=f;
+    a.slice(1).forEach(ch=>out.push({portfolio:pf, parent:a[0], child:ch}));
+  });
+  return out.length? out : null;
+}
+function movePlanFromMap(rows, pool, pfs){
+  const parentOf=new Map(), pfOfParent=new Map();
+  rows.forEach(r=>{ parentOf.set(r.child,r.parent); parentOf.set(r.parent,r.parent); if(r.portfolio && !pfOfParent.has(r.parent)) pfOfParent.set(r.parent,r.portfolio); });
+  const norm=s=>String(s||'').trim().toLowerCase();
+  const resolve=(name,parent)=>{                                   // sheet name -> real portfolio (exact name, else the only portfolio carrying the parent ASIN)
+    const ex=pfs.filter(p=>norm(p.name)===norm(name)); if(ex.length===1) return ex[0];
+    const byAsin=pfs.filter(p=>p.name.toUpperCase().includes(parent)); return byAsin.length===1? byAsin[0] : null; };
+  const res={move:[], already:0, mixed:[], unmapped:[], noProduct:0, missing:new Map(), byPf:new Map()};
+  pool.forEach(c=>{
+    const own=c.asinsOwn||[]; if(!own.length){ res.noProduct++; return; }
+    const parents=own.map(a=>parentOf.get(a));
+    if(parents.some(p=>!p)){ res.unmapped.push(c); return; }
+    const names=new Set(parents.map(p=>norm(pfOfParent.get(p)||'')));
+    if(names.size>1){ res.mixed.push(c); return; }
+    const parent=parents[0], tgt=resolve(pfOfParent.get(parent)||'',parent);
+    if(!tgt){ const k=pfOfParent.get(parent)||('(no portfolio for '+parent+')'); res.missing.set(k,(res.missing.get(k)||0)+1); return; }
+    const row=res.byPf.get(tgt.id)||{name:tgt.name,id:tgt.id,move:0,already:0}; res.byPf.set(tgt.id,row);
+    if(String(c.portfolioId||'')===tgt.id){ res.already++; row.already++; return; }
+    row.move++; res.move.push({r:c,tgt});
+  });
+  return res;
+}
+function exportMovesMulti(items){
+  if(!items.length){ alert('Nothing to move.'); return; }
+  const sheets=new Map(); const add=(sh,row)=>{ if(!sheets.has(sh)) sheets.set(sh,[]); sheets.get(sh).push(row); };
+  const cnt={SP:0,SB:0,SD:0};
+  items.forEach(({r,tgt})=>{
+    cnt[r.product]++;
+    if(r.product==='SB'){
+      const sh=r.multi?'SB Multi Ad Group Campaigns':'Sponsored Brands Campaigns';
+      add(sh, SB_MOVE_HEADERS.map(h=>({'Product':'Sponsored Brands','Entity':'Campaign','Operation':'Update','Campaign ID':r.campaignId,'Portfolio ID':tgt.id})[h]||''));
+    } else add(productSheetName(r.product), bulkRow({'Product':productLabel(r.product),'Entity':'Campaign','Operation':'Update','Campaign ID':r.campaignId,'Portfolio ID':tgt.id}));
+  });
+  const wb=XLSX.utils.book_new();
+  sheets.forEach((rows,name)=>{ const hdr=/brands|^sb /i.test(name)? SB_MOVE_HEADERS : BULK_HEADERS; XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([hdr,...rows]), name); });
+  XLSX.writeFile(wb,'move_campaigns_by_product_'+new Date().toISOString().slice(0,10)+'.xlsx');
+  alert(`Exported ${items.length} campaign move(s) into ${new Set(items.map(i=>i.tgt.id)).size} portfolio(s) (SP ${cnt.SP} · SB ${cnt.SB} · SD ${cnt.SD}).`);
+}
 // child ASIN -> parent ASIN (a parent maps to itself), from the same sources the Audit tab uses: Sellerboard group-by-parent
 // export, Business Report, or lines pasted by hand (saved in localStorage). pl.n = how many parents are known.
 function parentLookup(){
@@ -3074,6 +3148,8 @@ function renderMoveCampaigns(){
   const visible=new Set(rows.map(r=>r._uid)); [...sel].forEach(id=>{ if(!visible.has(id)) sel.delete(id); });
   const pfs=movePortfolioList();
   const tgt=pfs.find(p=>p.name===String(st.target||'').trim());
+  if(st.mapRows===undefined){ try{ st.mapRows=JSON.parse(localStorage.getItem('ppc_move_map_v1')||'null'); }catch(_){ st.mapRows=null; } }
+  const mp=(st.mapRows&&st.mapRows.length)? movePlanFromMap(st.mapRows,pool,pfs) : null;
   const picked=rows.filter(r=>sel.has(r._uid));
   const already=picked.filter(r=>tgt && String(r.portfolioId||'')===tgt.id).length;
   const byPf={}; rows.forEach(r=>{ const k=r.portfolioName||'(No Portfolio)'; byPf[k]=(byPf[k]||0)+1; });
@@ -3092,7 +3168,20 @@ function renderMoveCampaigns(){
   ];
   rows.forEach(r=>Object.assign(r,derive(r)));
   const tbl=buildTable({columns:cols,rows,tab:'movecamp',selectable:true,idKey:'_uid',totals,sortDef:{key:'campaignName',dir:1},onChange:renderMoveCampaigns});
+  const mapCard=`<div class="card pad">
+      <h3 class="sectitle">Mută automat după tabel (portofoliu · părinte · copil)</h3>
+      <div class="hint" style="margin-bottom:8px;">Încarci tabelul tău (coloanele „(Parent) ASIN" și „(Child) ASIN", iar în stânga portofoliul) sau îl lipești din Google Sheets. Fiecare campanie care face reclamă <b>doar</b> la produse din același portofoliu se mută acolo. Campaniile mixte (produse din portofolii diferite), cele cu un ASIN care nu e în tabel și cele fără ASIN rămân pe loc. Portofoliul trebuie să existe deja în cont (se potrivește după nume exact, sau după ASIN-ul părinte din numele lui).</div>
+      <div class="ctrls">
+        <div class="field"><label>Tabel (.xlsx / .csv)</label><input type="file" id="mv-mapfile" accept=".csv,.xlsx,.xls,.txt"></div>
+        <div class="field grow"><label>…sau lipește rândurile (portofoliu, părinte, copil)</label><textarea id="mv-maptext" rows="2" style="width:100%;font-family:monospace;" placeholder="Portofoliu&#9;B0PARENT01&#9;B0CHILD001"></textarea></div>
+        <div class="field" style="align-self:end;"><button class="btn ghost" id="mv-mapuse">Folosește</button> ${st.mapRows&&st.mapRows.length?'<button class="btn ghost" id="mv-mapclear">Șterge tabelul</button>':''}</div>
+      </div>
+      ${mp?`<div class="hint" style="margin-top:8px;">Tabel: <b>${fInt(st.mapRows.length)}</b> rânduri, <b>${fInt(new Set(st.mapRows.map(r=>r.parent)).size)}</b> părinți. Din ${fInt(pool.length)} campanii active: <b style="color:#15803d;">${fInt(mp.move.length)} de mutat</b> · ${fInt(mp.already)} deja în portofoliul lor · <b style="color:#c2760a;">${fInt(mp.mixed.length)} mixte</b> · ${fInt(mp.unmapped.length)} cu ASIN care nu e în tabel · ${fInt(mp.noProduct)} fără ASIN.${mp.missing.size?` <b style="color:#dc2626;">Portofolii negăsite în cont: ${esc([...mp.missing.entries()].slice(0,6).map(([k,n])=>k+' ('+n+')').join('; '))}${mp.missing.size>6?'…':''}</b>`:''}</div>
+        <div class="tablewrap" style="margin-top:8px;max-height:240px;overflow:auto;"><table><thead><tr><th class="l">Portofoliu țintă</th><th>De mutat</th><th>Deja acolo</th></tr></thead><tbody>${[...mp.byPf.values()].sort((a,b)=>b.move-a.move).map(x=>`<tr><td class="l">${esc(x.name)}</td><td>${fInt(x.move)}</td><td>${fInt(x.already)}</td></tr>`).join('')||'<tr><td colspan="3" class="l" style="color:#9aa3af;">Nimic de arătat.</td></tr>'}</tbody></table></div>
+        <div class="rowbar" style="margin-top:8px;"><span class="countnote">${mp.mixed.length?`Exemple mixte: ${esc(mp.mixed.slice(0,3).map(c=>c.campaignName).join(' · ').slice(0,200))}`:''}</span><div class="spacer"></div><button class="btn grad" id="mv-mapexport" ${mp.move.length?'':'disabled'}>Export Move (${fInt(mp.move.length)})</button></div>`:''}
+    </div>`;
   $('#app').innerHTML=`
+    ${mapCard}
     <div class="card pad">
       <h3 class="sectitle">Find campaigns</h3>
       <div class="ctrls">
@@ -3130,6 +3219,19 @@ function renderMoveCampaigns(){
   $('#mv-prod').onchange=e=>{ st.prod=e.target.value; renderMoveCampaigns(); };
   $('#mv-all').onchange=e=>{ st.showAll=e.target.checked; renderMoveCampaigns(); };
   $('#mv-solo').onchange=e=>{ st.solo=e.target.checked; renderMoveCampaigns(); };
+  // ---- move by mapping table ----
+  const saveMap=rows=>{ st.mapRows=rows; try{ localStorage.setItem('ppc_move_map_v1',JSON.stringify(rows)); }catch(_){}
+    // the same rows also teach the parent→children map used by "single product only" and by the Audit tab
+    const pm={}; rows.forEach(r=>{ const e=pm[r.parent]||(pm[r.parent]={title:'',kids:[]}); if(r.child!==r.parent && !e.kids.includes(r.child)) e.kids.push(r.child); });
+    const au=stFor('audit'); au.parentMap=Object.assign({}, au.parentMap||{}, pm); try{ localStorage.setItem('ppc_audit_parents_v1',JSON.stringify(au.parentMap)); }catch(_){}
+    renderMoveCampaigns(); };
+  $('#mv-mapfile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const rd=new FileReader();
+    rd.onload=ev=>{ try{ const wb=XLSX.read(ev.target.result,{type:'array'}); let rows=null; for(const n of wb.SheetNames){ rows=moveMapFromSheet(wb.Sheets[n]); if(rows) break; }
+      if(!rows){ alert('Nu găsesc coloanele „(Parent) ASIN" și „(Child) ASIN" în fișier.'); return; } saveMap(rows); }catch(err){ alert('Nu pot citi fișierul: '+err.message); } };
+    rd.readAsArrayBuffer(f); };
+  $('#mv-mapuse').onclick=()=>{ const rows=moveMapFromText($('#mv-maptext').value); if(!rows){ alert('Lipește cel puțin o linie cu un ASIN părinte și un ASIN copil.'); return; } saveMap(rows); };
+  const mc=$('#mv-mapclear'); if(mc) mc.onclick=()=>{ st.mapRows=null; try{ localStorage.removeItem('ppc_move_map_v1'); }catch(_){} renderMoveCampaigns(); };
+  const me=$('#mv-mapexport'); if(me) me.onclick=()=>{ if(mp) exportMovesMulti(mp.move); };
   $('#mv-pmap-save').onclick=()=>{ const map=auditParentsFromText($('#mv-pmap').value); if(!map){ alert('Lipește cel puțin o linie cu un ASIN părinte urmat de copiii lui.'); return; }
     const au=stFor('audit'); au.parentMap=Object.assign({}, au.parentMap||{}, map);
     try{ localStorage.setItem('ppc_audit_parents_v1',JSON.stringify(au.parentMap)); }catch(_){}
