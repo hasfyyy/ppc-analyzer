@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-02 18:24</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-03 15:07</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -4204,10 +4204,18 @@ function renderProducts(){
   if(st.eAcos===undefined) st.eAcos=st.pAcos; if(st.eMinOrders===undefined) st.eMinOrders=1;
   // Only within a campaign that's itself enabled/optimizable — an ad paused inside a paused campaign won't
   // start serving again just from flipping its own State back on, so surfacing it here would be a dead end.
+  const oosAsinsNow=new Set(oosParseAsins(stFor('oosasin').txt||''));
   const pausedAds=ads.filter(p=>p.state==='paused' && enabledCamps.has(p.campaignId)).map(p=>{
     const d=derive(agg([p]));
     return Object.assign({_euid:p.campaignId+'|'+p.adGroupId+'|'+(p.adId||p.sku||p.asin||'')},p,d);
-  }).filter(p=>p.orders>=st.eMinOrders && p.acos<=st.eAcos);
+  }).filter(p=>{
+    // Never propose re-enabling an ad whose ASIN is on the out-of-stock list (OOS ASINs tab) — it was paused because it can't be sold.
+    if(oosAsinsNow.has(String(p.asin||'').trim().toUpperCase())) return false;
+    // Goal mode: back on only if it converts at or UNDER its portfolio's ACoS goal (the same goal the pause rules use, so an ad
+    // can't be paused and re-enabled in the same breath). Manual mode keeps the typed ACoS threshold.
+    const lim=goalCfg().on? acosGoalFor(p.portfolioName) : st.eAcos;
+    return p.orders>=st.eMinOrders && p.acos<=lim;
+  });
   const enableKnown=st.enableKnown=st.enableKnown||{};
   pausedAds.forEach(p=>{ if(enableKnown[p._euid]===undefined) enableKnown[p._euid]=true; });
   if(st.eSortKey===undefined) st.eSortKey='spend'; if(st.eSortDir===undefined) st.eSortDir=-1;
@@ -4262,6 +4270,7 @@ function renderProducts(){
     </div>
     <div class="card pad">
       <h3 class="sectitle" style="margin:0;">Paused Product Ads worth re-enabling (${pausedAds.length})</h3>
+      <div class="hint" style="margin-top:6px;color:#c2760a;"><b>Atenție:</b> tool-ul nu știe DE CE a fost pus un anunț pe pauză (stoc epuizat, decizie ta, regulă). Reactivează doar ce verifici. ${goalCfg().on?`În Mod țintă se propun doar anunțurile cu ACoS ≤ ținta portofoliului lor (acum ${acosGoalFor('')}% pe cont), iar ASIN-urile din tab-ul OOS ASINs${oosAsinsNow.size?` (${oosAsinsNow.size} acum)`:''} sunt excluse.`:`ASIN-urile din tab-ul OOS ASINs${oosAsinsNow.size?` (${oosAsinsNow.size} acum)`:''} sunt excluse.`}</div>
       <div class="ctrls" style="margin-top:10px;">
         <div class="field"><label>Min Orders ≥</label><input type="number" id="pr-eminord" min="0" value="${st.eMinOrders}" style="width:90px;"></div>
         <div class="field"><label>ACoS Threshold &lt;%</label><input type="number" id="pr-eacos" min="0" value="${st.eAcos}" style="width:90px;"></div>
@@ -5045,8 +5054,14 @@ function staleSignalsFor(campaignId, product){
 function campaignRecentlyChanged(campaignId, product){ return staleSignalsFor(campaignId, product).length>0; }
 // The account-wide ACoS goal lives on the placement state, shared by both optimizers. The decrease ladder
 // itself is the Bid Optimizer's Tier 1/2/3 (see decTiersFor) — one table for keywords and placements alike.
+// Account key for the saved ACoS goal / click threshold: the account id inside an Amazon bulk file name
+// (bulk-<account>-<dates>-….xlsx), else the file name itself.
+function goalAcctKey(){ const fn=String(DATA.fileName||''); const m=fn.match(/bulk-([a-z0-9]+)-/i); return m? m[1].toLowerCase() : fn.toLowerCase(); }
+function goalSave(){ try{ const g=stFor('optplace'); const all=JSON.parse(localStorage.getItem('ppc_goal_cfg_v1')||'{}'); all[goalAcctKey()]={goal:g.acosGoal, thr:g.butlerMinClicks}; localStorage.setItem('ppc_goal_cfg_v1',JSON.stringify(all)); }catch(_){} }
 function goalTiers(){
   const g=stFor('optplace');
+  // a new file = maybe a different account: load the goal / threshold typed for that account last time
+  if(g._goalFile!==DATA.fileName){ g._goalFile=DATA.fileName; try{ const s=(JSON.parse(localStorage.getItem('ppc_goal_cfg_v1')||'{}'))[goalAcctKey()]; if(s){ if(s.goal>0) g.acosGoal=s.goal; if(s.thr>0) g.butlerMinClicks=s.thr; } }catch(_){} }
   if(g.acosGoal===undefined) g.acosGoal=20;
   if(g.raiseStep===undefined) g.raiseStep=5;
   if(g.raiseMinOrders===undefined) g.raiseMinOrders=3; // multi-keyword only; single-keyword raises need just 1
@@ -5099,17 +5114,20 @@ function goalCardHtml(kind){
     <h3 class="sectitle">Mod țintă (ACoS țintă + threshold per portofoliu)</h3>
     <div class="ctrls">
       <label class="fitem" style="flex-direction:row;gap:8px;font-size:13.5px;font-weight:600;align-self:end;padding-bottom:8px;"><input type="checkbox" id="gm-on" ${c.on?'checked':''}> Activ</label>
+      ${num('gm-goal','ACoS țintă cont (%)',pst.acosGoal)}${num('gm-thr','Threshold (clicks)',T)}
       ${num('gm-maxo','Nu atinge peste (comenzi)',c.maxOrders)}
       ${kind==='neg'?num('gm-pts','ACoS ≥ țintă + (p.p.)',c.negPts)+`<label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Amazon neagă și pluralul/singularul. Dacă varianta are comenzi cu ACoS ≤ țintă, termenul nu se mai neagă."><input type="checkbox" id="gm-var" ${c.skipVariants?'checked':''}> Sari termenii cu plural/singular bun</label>`:''}
       ${kind==='pa'?num('gm-ad','Peste țintă cu (%)',c.adOver):''}
     </div>
-    <div class="hint" style="margin-top:6px;">${desc}<br>Ținta și threshold-ul se iau per portofoliu din Bid Optimizer (implicit acum: țintă ${pst.acosGoal}%, threshold ${T} clicks). Cât e activ, câmpurile manuale de clicks / ACoS de mai jos sunt ignorate.</div>
+    <div class="hint" style="margin-top:6px;">${desc}<br><b>Țintă ${pst.acosGoal}% · threshold ${T} clicks</b> pentru tot contul (se salvează pe cont; ținta unui portofoliu setată în Bid Optimizer are prioritate pe acel portofoliu). <b>Pune aici ținta reală a contului</b> — implicit tool-ul pornește de la 20%, iar dacă ținta ta e mai mare, anunțurile bune apar ca „peste țintă". Cât e activ, câmpurile manuale de clicks / ACoS de mai jos sunt ignorate.</div>
   </div>`;
 }
 function wireGoalCard(rerender){
   const c=goalCfg(); const on=(id,fn)=>{ const el=$('#'+id); if(el) el.onchange=fn; };
   on('gm-on',e=>{ c.on=e.target.checked; rerender(); });
   on('gm-maxo',e=>{ c.maxOrders=Math.max(0,+e.target.value||0); rerender(); });
+  on('gm-goal',e=>{ const v=+e.target.value; if(v>0){ goalTiers().acosGoal=v; goalSave(); } rerender(); });
+  on('gm-thr',e=>{ const v=Math.round(+e.target.value); if(v>0){ goalTiers().butlerMinClicks=v; goalSave(); } rerender(); });
   on('gm-pts',e=>{ c.negPts=Math.max(0,+e.target.value||0); rerender(); });
   on('gm-ad',e=>{ c.adOver=Math.max(0,+e.target.value||0); rerender(); });
   on('gm-var',e=>{ c.skipVariants=e.target.checked; rerender(); });
