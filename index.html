@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-03 15:07</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-04 09:48</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -5105,19 +5105,21 @@ function goalCfg(){
 function goalCardHtml(kind){
   const c=goalCfg(), pst=goalTiers(); const T=pst.butlerMinClicks||7;
   const num=(id,label,val)=>`<div class="field"><label>${label}</label><input type="number" id="${id}" min="0" value="${val}" style="width:90px;"></div>`;
+  const f1=v=>(+v.toFixed(1))+'%';
+  const negLim=pst.acosGoal+c.negPts, adLim=pst.acosGoal*(1+c.adOver/100);
   const desc = kind==='neg'
-    ? `Neagă un search term dacă: <b>0 comenzi și clicks &gt; threshold</b>, sau <b>1–${c.maxOrders} comenzi, ACoS ≥ țintă + ${c.negPts} p.p. și clicks &gt; threshold</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic${c.skipVariants?'; se sare și un termen al cărui plural/singular are date bune (ACoS ≤ țintă)':''}.`
+    ? `Neagă un search term dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS ≥ ${f1(negLim)}</b> (= ținta ${pst.acosGoal}% + ${c.negPts} puncte). Peste ${c.maxOrders} comenzi nu se atinge nimic${c.skipVariants?'; se sare și un termen al cărui plural/singular are date bune (ACoS ≤ țintă)':''}.`
     : kind==='tg'
-    ? `Pauză dacă: <b>0 comenzi și clicks &gt; threshold</b>, sau <b>1–${c.maxOrders} comenzi, ACoS &gt; țintă și clicks &gt; threshold</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic.`
-    : `Pauză dacă: <b>0 comenzi și clicks &gt; threshold</b>, sau <b>1–${c.maxOrders} comenzi, ACoS &gt; țintă + ${c.adOver}% și clicks &gt; threshold</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic.`;
+    ? `Pauză dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS &gt; ${pst.acosGoal}%</b> (ținta). Peste ${c.maxOrders} comenzi nu se atinge nimic.`
+    : `Pauză dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS &gt; ${f1(adLim)}</b> (= ținta ${pst.acosGoal}% + ${c.adOver}%). Peste ${c.maxOrders} comenzi nu se atinge nimic.`;
   return `<div class="card pad">
     <h3 class="sectitle">Mod țintă (ACoS țintă + threshold per portofoliu)</h3>
     <div class="ctrls">
       <label class="fitem" style="flex-direction:row;gap:8px;font-size:13.5px;font-weight:600;align-self:end;padding-bottom:8px;"><input type="checkbox" id="gm-on" ${c.on?'checked':''}> Activ</label>
       ${num('gm-goal','ACoS țintă cont (%)',pst.acosGoal)}${num('gm-thr','Threshold (clicks)',T)}
       ${num('gm-maxo','Nu atinge peste (comenzi)',c.maxOrders)}
-      ${kind==='neg'?num('gm-pts','ACoS ≥ țintă + (p.p.)',c.negPts)+`<label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Amazon neagă și pluralul/singularul. Dacă varianta are comenzi cu ACoS ≤ țintă, termenul nu se mai neagă."><input type="checkbox" id="gm-var" ${c.skipVariants?'checked':''}> Sari termenii cu plural/singular bun</label>`:''}
-      ${kind==='pa'?num('gm-ad','Peste țintă cu (%)',c.adOver):''}
+      ${kind==='neg'?num('gm-pts','Negă de la țintă + (puncte ACoS)',c.negPts)+`<label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Amazon neagă și pluralul/singularul. Dacă varianta are comenzi cu ACoS ≤ țintă, termenul nu se mai neagă."><input type="checkbox" id="gm-var" ${c.skipVariants?'checked':''}> Sari termenii cu plural/singular bun</label>`:''}
+      ${kind==='pa'?num('gm-ad','Pauză de la țintă + (%)',c.adOver):''}
     </div>
     <div class="hint" style="margin-top:6px;">${desc}<br><b>Țintă ${pst.acosGoal}% · threshold ${T} clicks</b> pentru tot contul (se salvează pe cont; ținta unui portofoliu setată în Bid Optimizer are prioritate pe acel portofoliu). <b>Pune aici ținta reală a contului</b> — implicit tool-ul pornește de la 20%, iar dacă ținta ta e mai mare, anunțurile bune apar ca „peste țintă". Cât e activ, câmpurile manuale de clicks / ACoS de mai jos sunt ignorate.</div>
   </div>`;
@@ -5131,6 +5133,12 @@ function wireGoalCard(rerender){
   on('gm-pts',e=>{ c.negPts=Math.max(0,+e.target.value||0); rerender(); });
   on('gm-ad',e=>{ c.adOver=Math.max(0,+e.target.value||0); rerender(); });
   on('gm-var',e=>{ c.skipVariants=e.target.checked; rerender(); });
+  // While Mod țintă is active the old manual clicks / ACoS fields are NOT used — grey them out so there is only one set of numbers
+  // (Min Spend, Orders filter, Max Orders, Campaign, Portfolios still apply on top).
+  if(c.on) ['ng-acos','ng-clicks','tg-clicks','tg-acos','tg-clickshaso','tg-mo','pr-clicks','pr-acos','pr-mo'].forEach(id=>{
+    const el=$('#'+id); if(!el) return; el.disabled=true; el.title='Ignorat cât e activ „Mod țintă" (sus). Dezactivează-l ca să folosești câmpul.';
+    const fld=el.closest('.field'); if(fld){ fld.style.opacity='.45'; const lb=fld.querySelector('label'); if(lb && !/ignorat/i.test(lb.textContent)) lb.textContent+=' (ignorat)'; }
+  });
 }
 // Classifies every portfolio into New/Low Data, Underperformer, or Mature using only what's already in this
 // file (clicks and CVR) — no real launch date available, so click volume is the stand-in for "new or tiny".
