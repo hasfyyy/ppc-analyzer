@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-04 09:48</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-04 09:52</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -1125,13 +1125,13 @@ function renderNegatives(product){
     const pf=String(s.portfolioName||'(No Portfolio)');
     const variant=searchTermVariants(s.searchTerm).map(v=>termTotals.get(pf+'|'+v)).find(v=>v && v.orders>0);
     // "good data" = the variant converts at or under THIS portfolio's ACoS goal — negating the term would drag it down too
-    const variantGood = !!(variant && variant.sales>0 && (variant.spend/variant.sales*100) <= acosGoalFor(pf));
+    const variantGood = !!(variant && variant.sales>0 && (variant.spend/variant.sales*100) <= gmX());
     return Object.assign({}, s, d, {negated:isNegated(s.campaignId,s.searchTerm,s.adGroupId), variantWarning: variant? {term:variant.term, orders:variant.orders, sales:variant.sales} : null, variantGood});
   })
     .filter(r=>{
       if(gm.on){
         // Goal mode: each row judged against its own portfolio's ACoS goal + click threshold
-        const pf=r.portfolioName||'(No Portfolio)', G=acosGoalFor(pf), T=clickThresholdFor(pf);
+        const pf=r.portfolioName||'(No Portfolio)', G=gmX(), T=clickThresholdFor(pf);
         if(r.spend < st.minSpend) return false;
         const ok = (r.orders===0 && r.clicks>T) || (r.orders>=1 && r.orders<=gm.maxOrders && r.clicks>T && r.acos!==Infinity && r.acos>=G+gm.negPts);
         if(!ok) return false;
@@ -1203,7 +1203,6 @@ function renderNegatives(product){
   const tbl=buildTable({columns:cols,rows:cand,tab,selectable:true,idKey:'_uid',totals,sortDef:{key:'spend',dir:-1},onChange:()=>renderNegatives(product)});
   const spTip = product==='SP';
   $('#app').innerHTML=`
-    ${goalCardHtml('neg')}
     <div class="card pad">
       <h3 class="sectitle">Filter Settings</h3>
       <div class="ctrls">
@@ -1238,7 +1237,6 @@ function renderNegatives(product){
   tbl.wire($('#ng-table'));
   const upd=()=>renderNegatives(product);
   wirePortScope('ng',st,upd);
-  wireGoalCard(upd);
   $('#ng-acos').oninput=debounce(()=>{st.acos=+$('#ng-acos').value||0; upd();},350);
   $('#ng-clicks').oninput=debounce(()=>{st.clicks=+$('#ng-clicks').value||0; upd();},350);
   $('#ng-minspend').oninput=debounce(()=>{st.minSpend=+$('#ng-minspend').value||0; upd();},250);
@@ -1900,7 +1898,7 @@ function renderTargets(product){
   let rows=src.map(t=>{ const d=derive(agg([t])); let reason=null;
     if(gmT.on){
       // Goal mode: judged against this portfolio's own ACoS goal + click threshold; nothing above maxOrders is touched
-      const G=acosGoalFor(t.portfolioName), Tc=clickThresholdFor(t.portfolioName);
+      const G=gmX(), Tc=clickThresholdFor(t.portfolioName);
       if(t.orders===0 && t.clicks>Tc) reason='No Sales';
       else if(t.orders>=1 && t.orders<=gmT.maxOrders && t.clicks>Tc && (d.acos===Infinity||d.acos>G)) reason='High ACoS';
       return reason && t.spend>=st.minSpend ? Object.assign({reason},t,d):null;
@@ -1943,7 +1941,6 @@ function renderTargets(product){
   ];
   const tbl=buildTable({columns:cols,rows,tab,selectable:true,idKey:'_uid',totals,sortDef:{key:'spend',dir:-1},onChange:()=>renderTargets(product)});
   $('#app').innerHTML=`
-    ${goalCardHtml('tg')}
     <div class="card pad">
       <h3 class="sectitle">Filter Settings</h3>
       <div class="ctrls">
@@ -1983,7 +1980,6 @@ function renderTargets(product){
   $('#tg-reasonf').onchange=e=>{st.reasonFilter=e.target.value; upd();};
   $('#tg-exsup').onchange=e=>{st.exSup=e.target.checked; upd();};
   wirePortScope('tg',st,upd);
-  wireGoalCard(upd);
   $('#tg-camp').oninput=debounce(()=>{st.camp=$('#tg-camp').value; upd();},220);
   $('#tg-dlall').onclick=()=>exportTargetsPause(product,rows);
   $('#tg-pause').onclick=()=>exportTargetsPause(product,rows.filter(r=>sel.has(r._uid)));
@@ -4143,9 +4139,9 @@ function renderProducts(){
     const gmP=goalCfg();
     if(gmP.on){
       // Goal mode: this portfolio's own ACoS goal + click threshold; "over target" for ads = goal + adOver %
-      const G=acosGoalFor(p.portfolioName), Tc=clickThresholdFor(p.portfolioName);
+      const G=gmX(), Tc=clickThresholdFor(p.portfolioName);
       if(p.orders===0) return p.clicks>Tc;
-      return p.orders<=gmP.maxOrders && p.clicks>Tc && (d.acos===Infinity || d.acos>G*(1+gmP.adOver/100));
+      return p.orders<=gmP.maxOrders && p.clicks>Tc && (d.acos===Infinity || d.acos>G);
     }
     // "0 sales" means exactly that — orders===0, not "at or under Max Orders". Capping THIS branch on Max
     // Orders let a product with real orders and a perfectly good ACoS (e.g. 9-30%, well under threshold)
@@ -4201,7 +4197,8 @@ function renderProducts(){
   // good reason (like the 70.4%-ACoS one that used to show here unconditionally, pre-checked) has no business
   // being suggested, let alone pre-selected. Anything not meeting the bar just doesn't appear; still fully
   // paused, still reviewable manually in Amazon, just not proposed here.
-  if(st.eAcos===undefined) st.eAcos=st.pAcos; if(st.eMinOrders===undefined) st.eMinOrders=1;
+  // The re-enable ACoS limit follows the pause ACoS limit (an ad paused above X% must not come back at X+30%) until the user edits it.
+  if(st.eAcos===undefined || !st.eAcosTouched) st.eAcos=st.pAcos; if(st.eMinOrders===undefined) st.eMinOrders=1;
   // Only within a campaign that's itself enabled/optimizable — an ad paused inside a paused campaign won't
   // start serving again just from flipping its own State back on, so surfacing it here would be a dead end.
   const oosAsinsNow=new Set(oosParseAsins(stFor('oosasin').txt||''));
@@ -4213,7 +4210,7 @@ function renderProducts(){
     if(oosAsinsNow.has(String(p.asin||'').trim().toUpperCase())) return false;
     // Goal mode: back on only if it converts at or UNDER its portfolio's ACoS goal (the same goal the pause rules use, so an ad
     // can't be paused and re-enabled in the same breath). Manual mode keeps the typed ACoS threshold.
-    const lim=goalCfg().on? acosGoalFor(p.portfolioName) : st.eAcos;
+    const lim=goalCfg().on? gmX() : st.eAcos;
     return p.orders>=st.eMinOrders && p.acos<=lim;
   });
   const enableKnown=st.enableKnown=st.enableKnown||{};
@@ -4242,7 +4239,6 @@ function renderProducts(){
       ${kpi('Overall ACoS',fAcos(tot.acos),'amber')}${kpi('Total Orders',fInt(tot.orders))}${kpi('Impressions',fInt(tot.impressions))}
       ${kpi('Clicks',fInt(tot.clicks))}${kpi('CTR',fPct(tot.ctr))}${kpi('CVR',fPct(tot.cvr))}${kpi('CPA',fMoney(tot.cpa))}
     </div>
-    ${goalCardHtml('pa')}
     <div class="card pad">
       <div class="rowbar"><h3 class="sectitle" style="margin:0;">Underperforming Products (${candidates.length})</h3>
         <div class="field"><label>Filter by Portfolio</label><select id="pr-port">${portOptions(st.port)}</select></div>
@@ -4270,7 +4266,7 @@ function renderProducts(){
     </div>
     <div class="card pad">
       <h3 class="sectitle" style="margin:0;">Paused Product Ads worth re-enabling (${pausedAds.length})</h3>
-      <div class="hint" style="margin-top:6px;color:#c2760a;"><b>Atenție:</b> tool-ul nu știe DE CE a fost pus un anunț pe pauză (stoc epuizat, decizie ta, regulă). Reactivează doar ce verifici. ${goalCfg().on?`În Mod țintă se propun doar anunțurile cu ACoS ≤ ținta portofoliului lor (acum ${acosGoalFor('')}% pe cont), iar ASIN-urile din tab-ul OOS ASINs${oosAsinsNow.size?` (${oosAsinsNow.size} acum)`:''} sunt excluse.`:`ASIN-urile din tab-ul OOS ASINs${oosAsinsNow.size?` (${oosAsinsNow.size} acum)`:''} sunt excluse.`}</div>
+      <div class="hint" style="margin-top:6px;color:#c2760a;"><b>Atenție:</b> tool-ul nu știe DE CE a fost pus un anunț pe pauză (stoc epuizat, decizie ta, regulă). Reactivează doar ce verifici. ${goalCfg().on?`Aici se propun doar anunțurile cu ACoS ≤ ${gmX()}% (același X), iar ASIN-urile din tab-ul OOS ASINs${oosAsinsNow.size?` (${oosAsinsNow.size} acum)`:''} sunt excluse.`:`ASIN-urile din tab-ul OOS ASINs${oosAsinsNow.size?` (${oosAsinsNow.size} acum)`:''} sunt excluse.`}</div>
       <div class="ctrls" style="margin-top:10px;">
         <div class="field"><label>Min Orders ≥</label><input type="number" id="pr-eminord" min="0" value="${st.eMinOrders}" style="width:90px;"></div>
         <div class="field"><label>ACoS Threshold &lt;%</label><input type="number" id="pr-eacos" min="0" value="${st.eAcos}" style="width:90px;"></div>
@@ -4288,7 +4284,6 @@ function renderProducts(){
         <button class="btn grad" id="pr-enable" ${enableRows.length?'':'disabled'}>Export Enable (${enableRows.length})</button>
       </div>
     </div>`;
-  wireGoalCard(renderProducts);
   $('#pr-port').onchange=e=>{st.port=e.target.value; renderProducts();};
   $('#pr-camp').onchange=e=>{st.camp=e.target.value; renderProducts();};
   const bind=(id,key,parse)=>{ const el=$('#'+id); if(el) el.oninput=debounce(()=>{ st[key]=parse(el.value); renderProducts(); },200); };
@@ -4301,7 +4296,7 @@ function renderProducts(){
   });
   const selAll=$('#pr-selall'); if(selAll) selAll.onchange=()=>{ candidates.forEach(c=>known[c._puid]=selAll.checked); renderProducts(); };
   const pauseBtn=$('#pr-pause'); if(pauseBtn) pauseBtn.onclick=()=>exportProductsPause(pauseRows, S.product);
-  bind('pr-eminord','eMinOrders',v=>+v||0); bind('pr-eacos','eAcos',v=>+v||0);
+  bind('pr-eminord','eMinOrders',v=>+v||0); bind('pr-eacos','eAcos',v=>{ st.eAcosTouched=true; return +v||0; });
   document.querySelectorAll('[data-etog]').forEach(cb=>cb.onchange=()=>{ enableKnown[cb.dataset.etog]=cb.checked; renderProducts(); });
   document.querySelectorAll('[data-ensort]').forEach(th=>th.onclick=()=>{
     const k=th.dataset.ensort;
@@ -5057,11 +5052,11 @@ function campaignRecentlyChanged(campaignId, product){ return staleSignalsFor(ca
 // Account key for the saved ACoS goal / click threshold: the account id inside an Amazon bulk file name
 // (bulk-<account>-<dates>-….xlsx), else the file name itself.
 function goalAcctKey(){ const fn=String(DATA.fileName||''); const m=fn.match(/bulk-([a-z0-9]+)-/i); return m? m[1].toLowerCase() : fn.toLowerCase(); }
-function goalSave(){ try{ const g=stFor('optplace'); const all=JSON.parse(localStorage.getItem('ppc_goal_cfg_v1')||'{}'); all[goalAcctKey()]={goal:g.acosGoal, thr:g.butlerMinClicks}; localStorage.setItem('ppc_goal_cfg_v1',JSON.stringify(all)); }catch(_){} }
+function goalSave(){ try{ const g=stFor('optplace'); const all=JSON.parse(localStorage.getItem('ppc_goal_cfg_v1')||'{}'); all[goalAcctKey()]={goal:g.acosGoal, thr:g.butlerMinClicks, negX:stFor('goalcfg').negX}; localStorage.setItem('ppc_goal_cfg_v1',JSON.stringify(all)); }catch(_){} }
 function goalTiers(){
   const g=stFor('optplace');
   // a new file = maybe a different account: load the goal / threshold typed for that account last time
-  if(g._goalFile!==DATA.fileName){ g._goalFile=DATA.fileName; try{ const s=(JSON.parse(localStorage.getItem('ppc_goal_cfg_v1')||'{}'))[goalAcctKey()]; if(s){ if(s.goal>0) g.acosGoal=s.goal; if(s.thr>0) g.butlerMinClicks=s.thr; } }catch(_){} }
+  if(g._goalFile!==DATA.fileName){ g._goalFile=DATA.fileName; try{ const s=(JSON.parse(localStorage.getItem('ppc_goal_cfg_v1')||'{}'))[goalAcctKey()]; if(s){ if(s.goal>0) g.acosGoal=s.goal; if(s.thr>0) g.butlerMinClicks=s.thr; if(s.negX>0) stFor('goalcfg').negX=s.negX; } }catch(_){} }
   if(g.acosGoal===undefined) g.acosGoal=20;
   if(g.raiseStep===undefined) g.raiseStep=5;
   if(g.raiseMinOrders===undefined) g.raiseMinOrders=3; // multi-keyword only; single-keyword raises need just 1
@@ -5095,33 +5090,39 @@ function clickThresholdFor(portfolioName){
      • Negatives only: a plural/singular variant of the term with good data (ACoS <= goal) → skipped */
 function goalCfg(){
   const c=stFor('goalcfg');
-  if(c.on===undefined) c.on=true;
+  // DISABLED (Alex, 4 dec 2026: "nu vreau acos goal… vreau doar să îmi scoată rezultatele după filtrele pe care le pun"):
+  // Negatives / Targets / Products use ONLY the manual filters on the page (ACoS, clicks, orders, spend…). The goal-mode
+  // cards are gone and this flag stays false, so none of the goal-based branches below ever runs.
+  c.on=false;
   if(c.maxOrders===undefined) c.maxOrders=5;
-  if(c.negPts===undefined) c.negPts=10;          // Negatives: ACoS >= goal + 10 percentage points (goal 30 -> 40%)
-  if(c.adOver===undefined) c.adOver=25;          // Product ads: ACoS > goal + 25 %
+  // NEGATIVES = ONE number (Alex, 4 dec 2026: "trebuie doar să avem peste ACoS X să mi le scoată pe toate", "zic doar de negation"):
+  // negX is "ACoS over X" for search terms — no points on top, no per-product goal. Targets / Product ads keep the account ACoS goal.
+  c.negPts=0;
+  if(c.negX===undefined) c.negX=50;
+  if(c.adOver===undefined) c.adOver=25;          // Product ads: pause from goal + 25 %
   if(c.skipVariants===undefined) c.skipVariants=true;
   return c;
 }
+function gmX(){ return goalCfg().negX; }         // Negatives: the single "ACoS over X %" number
 function goalCardHtml(kind){
   const c=goalCfg(), pst=goalTiers(); const T=pst.butlerMinClicks||7;
   const num=(id,label,val)=>`<div class="field"><label>${label}</label><input type="number" id="${id}" min="0" value="${val}" style="width:90px;"></div>`;
-  const f1=v=>(+v.toFixed(1))+'%';
-  const negLim=pst.acosGoal+c.negPts, adLim=pst.acosGoal*(1+c.adOver/100);
+  const G=pst.acosGoal, X=c.negX, adLim=+(G*(1+c.adOver/100)).toFixed(1);
   const desc = kind==='neg'
-    ? `Neagă un search term dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS ≥ ${f1(negLim)}</b> (= ținta ${pst.acosGoal}% + ${c.negPts} puncte). Peste ${c.maxOrders} comenzi nu se atinge nimic${c.skipVariants?'; se sare și un termen al cărui plural/singular are date bune (ACoS ≤ țintă)':''}.`
+    ? `Neagă un search term dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS ≥ ${X}%</b>. Peste ${c.maxOrders} comenzi nu se atinge nimic${c.skipVariants?`; se sare și un termen al cărui plural/singular are date bune (ACoS ≤ ${X}%)`:''}.`
     : kind==='tg'
-    ? `Pauză dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS &gt; ${pst.acosGoal}%</b> (ținta). Peste ${c.maxOrders} comenzi nu se atinge nimic.`
-    : `Pauză dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS &gt; ${f1(adLim)}</b> (= ținta ${pst.acosGoal}% + ${c.adOver}%). Peste ${c.maxOrders} comenzi nu se atinge nimic.`;
+    ? `Pauză dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS &gt; ${G}%</b> (ținta). Peste ${c.maxOrders} comenzi nu se atinge nimic.`
+    : `Pauză dacă: <b>0 comenzi și mai mult de ${T} clicks</b>, sau <b>1–${c.maxOrders} comenzi, mai mult de ${T} clicks și ACoS &gt; ${adLim}%</b> (= ținta ${G}% + ${c.adOver}%). Peste ${c.maxOrders} comenzi nu se atinge nimic.`;
   return `<div class="card pad">
-    <h3 class="sectitle">Mod țintă (ACoS țintă + threshold per portofoliu)</h3>
+    <h3 class="sectitle">${kind==='neg'?'Scoate tot ce are ACoS peste X':'Mod țintă (ACoS țintă + threshold)'}</h3>
     <div class="ctrls">
       <label class="fitem" style="flex-direction:row;gap:8px;font-size:13.5px;font-weight:600;align-self:end;padding-bottom:8px;"><input type="checkbox" id="gm-on" ${c.on?'checked':''}> Activ</label>
-      ${num('gm-goal','ACoS țintă cont (%)',pst.acosGoal)}${num('gm-thr','Threshold (clicks)',T)}
+      ${kind==='neg'?num('gm-negx','ACoS peste X (%)',X):num('gm-goal','ACoS țintă (%)',G)}${num('gm-thr','Threshold (clicks)',T)}
       ${num('gm-maxo','Nu atinge peste (comenzi)',c.maxOrders)}
-      ${kind==='neg'?num('gm-pts','Negă de la țintă + (puncte ACoS)',c.negPts)+`<label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Amazon neagă și pluralul/singularul. Dacă varianta are comenzi cu ACoS ≤ țintă, termenul nu se mai neagă."><input type="checkbox" id="gm-var" ${c.skipVariants?'checked':''}> Sari termenii cu plural/singular bun</label>`:''}
       ${kind==='pa'?num('gm-ad','Pauză de la țintă + (%)',c.adOver):''}
+      ${kind==='neg'?`<label class="fitem" style="flex-direction:row;gap:6px;font-size:12.5px;align-self:end;padding-bottom:8px;" title="Amazon neagă și pluralul/singularul. Dacă varianta are comenzi cu ACoS ≤ X, termenul nu se mai neagă."><input type="checkbox" id="gm-var" ${c.skipVariants?'checked':''}> Sari termenii cu plural/singular bun</label>`:''}
     </div>
-    <div class="hint" style="margin-top:6px;">${desc}<br><b>Țintă ${pst.acosGoal}% · threshold ${T} clicks</b> pentru tot contul (se salvează pe cont; ținta unui portofoliu setată în Bid Optimizer are prioritate pe acel portofoliu). <b>Pune aici ținta reală a contului</b> — implicit tool-ul pornește de la 20%, iar dacă ținta ta e mai mare, anunțurile bune apar ca „peste țintă". Cât e activ, câmpurile manuale de clicks / ACoS de mai jos sunt ignorate.</div>
+    <div class="hint" style="margin-top:6px;">${desc}<br>${kind==='neg'?`Un singur număr: <b>ACoS peste ${X}%</b>, fără țintă și fără puncte în plus.`:`Ținta contului: <b>${G}%</b> (portofoliile cu țintă proprie din Bid Optimizer o au pe a lor).`} Se salvează pe cont. Cât e activ, câmpurile vechi de clicks / ACoS de mai jos sunt ignorate.</div>
   </div>`;
 }
 function wireGoalCard(rerender){
@@ -5130,7 +5131,7 @@ function wireGoalCard(rerender){
   on('gm-maxo',e=>{ c.maxOrders=Math.max(0,+e.target.value||0); rerender(); });
   on('gm-goal',e=>{ const v=+e.target.value; if(v>0){ goalTiers().acosGoal=v; goalSave(); } rerender(); });
   on('gm-thr',e=>{ const v=Math.round(+e.target.value); if(v>0){ goalTiers().butlerMinClicks=v; goalSave(); } rerender(); });
-  on('gm-pts',e=>{ c.negPts=Math.max(0,+e.target.value||0); rerender(); });
+  on('gm-negx',e=>{ const v=+e.target.value; if(v>0){ c.negX=v; goalSave(); } rerender(); });
   on('gm-ad',e=>{ c.adOver=Math.max(0,+e.target.value||0); rerender(); });
   on('gm-var',e=>{ c.skipVariants=e.target.checked; rerender(); });
   // While Mod țintă is active the old manual clicks / ACoS fields are NOT used — grey them out so there is only one set of numbers
