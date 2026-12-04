@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-04 09:52</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-04 10:16</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -6449,6 +6449,7 @@ function renderOptBudget(){
   if(st.incHi2===undefined) st.incHi2=15; if(st.incPct2===undefined) st.incPct2=10;
   if(st.incHi3===undefined) st.incHi3=8; if(st.incPct3===undefined) st.incPct3=20;
   if(st.minSpend===undefined) st.minSpend=20; if(st.periodDays===undefined) st.periodDays=7;
+  if(st.minBudget===undefined) st.minBudget=10;   // decreases never go below this daily budget ($)
   if(st.manualBudget===undefined) st.manualBudget={};
   if(st.showAll===undefined) st.showAll=false;
   const days=Math.max(1, st.periodDays);
@@ -6467,7 +6468,13 @@ function renderOptBudget(){
       if(incAmt!=null){ action='increase'; delta=incAmt; newBudget=+(c.dailyBudget+incAmt).toFixed(2); reason=`${fInt(util)}% utilizat, ACoS ${fAcos(d.acos)}`; }
       else {
         const decAmt=decreaseTierFor(d.acos, st);
-        if(decAmt!=null){ action='decrease'; delta=decAmt; newBudget=Math.max(1, +(c.dailyBudget-decAmt).toFixed(2)); reason=`${fInt(util)}% utilizat, ACoS ${fAcos(d.acos)}`; }
+        // A decrease never goes below the minimum budget (default $10): a $10 campaign cut by $10 would just be switched off.
+        // Campaigns already at or under the minimum are left alone here — if one deserves to stop, that's the Pause Campaigns tab.
+        const floor=Math.max(1,+st.minBudget||0);
+        if(decAmt!=null && c.dailyBudget>floor){
+          const nb=Math.max(floor, +(c.dailyBudget-decAmt).toFixed(2));
+          if(nb<c.dailyBudget){ action='decrease'; delta=+(c.dailyBudget-nb).toFixed(2); newBudget=nb; reason=`${fInt(util)}% utilizat, ACoS ${fAcos(d.acos)}${nb>c.dailyBudget-decAmt?` · oprit la minimul de ${fMoney(floor)}`:''}`; }
+        }
       }
     }
     return Object.assign({action,newBudget,delta,util,reason,isCapped},c,d);
@@ -6523,6 +6530,7 @@ function renderOptBudget(){
       <div class="ctrls" style="margin-top:10px;">
         <div class="field"><label>Reporting period (days)</label><input type="number" id="obg-days" value="${st.periodDays}" style="width:90px;"></div>
         <div class="field"><label>Min Spend</label><input type="number" id="obg-ms" value="${st.minSpend}" style="width:90px;"></div>
+        <div class="field"><label>Min budget ($) — scăderile nu coboară sub</label><input type="number" id="obg-minb" min="1" value="${st.minBudget}" style="width:90px;" title="O scădere se oprește la acest buget. Campaniile care au deja buget ≤ această valoare nu se mai scad deloc (dacă merită oprite, folosește tab-ul Pause Campaigns)."></div>
         <div class="field"><label>Portfolio</label><select id="obg-port">${portOptions(st.port)}</select></div>
       </div>
       <div class="hint" style="margin-top:6px;">Doar campaniile capped (buget atins ≥ pragul de mai sus) primesc sugestii — dacă nu ating bugetul, bugetul nu e constrangerea (bidul e). ACoS bun capped → increase; ACoS prost capped → decrease.</div>
@@ -6541,6 +6549,7 @@ function renderOptBudget(){
   const upd=()=>withFocus(renderOptBudget);
   const bind=(id,key,parse)=>{ const el=$('#'+id); el.oninput=debounce(()=>{ st[key]=parse(el.value); upd(); },700); };
   bind('obg-cap','capUtil',v=>+v||0);
+  bind('obg-minb','minBudget',v=>Math.max(1,+v||1));
   bind('obg-hi1','hi1',v=>+v||0); bind('obg-dec1','dec1',v=>+v||0);
   bind('obg-hi2','hi2',v=>+v||0); bind('obg-dec2','dec2',v=>+v||0);
   bind('obg-hi3','hi3',v=>+v||0); bind('obg-dec3','dec3',v=>+v||0);
