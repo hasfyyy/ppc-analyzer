@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-09 16:59</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-09 17:17</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -2086,7 +2086,8 @@ function exportCampaignsPause(product,rows,setBudget1){
 // Update row would pull the campaign out of its portfolio / clear the date. Nothing else on the campaign changes.
 const OFFAMZ_DEFAULT='Limit off-Amazon spend';
 function offAmzFile(rows,val,filename){
-  const OFFAMZ_HEADERS=[...BULK_HEADERS,'Off-Amazon ad serving'];
+  // SP template has no Targeting ID / Budget Type / Budget / Targeting Expression → Amazon rejects the file ("Unknown columns")
+  const OFFAMZ_HEADERS=[...BULK_HEADERS.filter(h=>!SP_UNKNOWN_COLS.includes(h)),'Off-Amazon ad serving'];
   const out=rows.map(r=>{
     const f={'Product':'Sponsored Products','Entity':'Campaign','Operation':'Update','Campaign ID':r.campaignId,'Off-Amazon ad serving':val};
     if(r.portfolioId) f['Portfolio ID']=r.portfolioId;
@@ -4340,13 +4341,16 @@ function bulkRow(f){ return BULK_HEADERS.map(h=>f[h]!==undefined?f[h]:''); }
 // The SP bulk template has no Targeting ID / Budget Type / Budget / Targeting Expression columns (those are SB/SD only);
 // Amazon rejects the whole upload with "Unknown columns: …" if they are present, even empty → drop them from SP files.
 const SP_UNKNOWN_COLS=['Targeting ID','Budget Type','Budget','Targeting Expression'];
-function writeBulk(rows,filename,sheet){
+function bulkAoa(rows,sheet){
   let hdr=BULK_HEADERS, body=rows;
   if(!sheet || sheet==='Sponsored Products Campaigns'){
     const drop=new Set(SP_UNKNOWN_COLS.map(h=>BULK_HEADERS.indexOf(h)).filter(i=>i>=0 && rows.every(r=>r[i]===''||r[i]==null)));
     if(drop.size){ hdr=BULK_HEADERS.filter((_,i)=>!drop.has(i)); body=rows.map(r=>r.filter((_,i)=>!drop.has(i))); }
   }
-  const aoa=[hdr,...body]; const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,sheet||'Sponsored Products Campaigns'); XLSX.writeFile(wb,filename); }
+  return [hdr,...body];
+}
+function writeBulk(rows,filename,sheet){
+  const aoa=bulkAoa(rows,sheet); const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,sheet||'Sponsored Products Campaigns'); XLSX.writeFile(wb,filename); }
 function exportCSV(columns,rows,name){
   const cols=columns.filter(c=>c.type&&['num','int','money','pct','acos','roas','text'].includes(c.type));
   const useCols=columns.filter(c=>!c.noSort||c.type);
@@ -4527,7 +4531,7 @@ function exportBrandNegatives(brandTermsArr, excludeExact){
   const already=per.SP.already+per.SB.already;
   if(!total){ alert(already? `Nothing to export — brandul e deja negat (Phrase) în toate campaniile eligibile (${already} deja negate).` : 'Nothing to export — nicio campanie activă eligibilă găsită, sau niciun brand term scris.'); return; }
   const wb=XLSX.utils.book_new();
-  sheets.forEach((rows,name)=>XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([BULK_HEADERS,...rows]), name));
+  sheets.forEach((rows,name)=>XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(bulkAoa(rows,name)), name));
   XLSX.writeFile(wb,'brand_negatives_phrase.xlsx');
   const line=(label,st)=>`${label}: ${st.rows} rânduri în ${st.camps.size} din ${st.eligible} campanii active` + `${st.exact?` · ${st.exact} Exact sărite`:''}${st.protectedN?` · ${st.protectedN} cu brandul în keyword protejate`:''}${st.already?` · ${st.already} deja negate`:''}${st.ptOnly?` · ${st.ptOnly} doar cu product targeting sărite (Amazon nu acceptă negative keyword acolo)`:''}`;
   alert(`Brand negat ca Negative Phrase (${brandTermsArr.length} termen/i), un singur fișier.\n\n${line('Sponsored Products (nivel campanie)',per.SP)}\n${line('Sponsored Brands (un rând per ad group, apare la nivel de campanie în Amazon)',per.SB)}`+(noAdGroup.length?`\n\n${noAdGroup.length} campanii SB nu au niciun ad group activ în bulk și au fost sărite.`:''));
@@ -4697,7 +4701,7 @@ function exportOwnNegatives(terms, negMatch, types, prods){
   const total=prods.reduce((s,p)=>s+res.per[p].rows,0);
   if(!total){ alert(terms.length? 'Nothing to export — fie sunt deja negate, fie nicio campanie activă nu se potrivește cu tipurile / portofoliile alese.' : 'Scrie cel puțin un keyword.'); return; }
   const wb=XLSX.utils.book_new();
-  res.sheets.forEach((rows,name)=>XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([BULK_HEADERS,...rows]), name));
+  res.sheets.forEach((rows,name)=>XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(bulkAoa(rows,name)), name));
   XLSX.writeFile(wb,'own_negatives_'+(/exact/i.test(negMatch)?'exact':'phrase')+'.xlsx');
   alert(`${negMatch}: ${res.terms.length} keyword(s), ${total} rânduri.\n\n`+prods.map(p=>{ const x=res.per[p]; return `${p}: ${x.rows} rânduri în ${x.camps.size} campanii`+((p==='SB'||stFor('ngram').ownLevel==='adgroup')?' (un rând per ad group)':' (nivel campanie)'); }).join('\n')+(res.noAdGroup.length?`\n\n${res.noAdGroup.length} campanii SB fără ad group activ în bulk au fost sărite.`:''));
 }
