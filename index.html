@@ -190,7 +190,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-04 10:16</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">PPC Analyzer · build 2026-12-09 16:59</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -4337,7 +4337,16 @@ function exportProductsEnable(enableRows, product){
 /* ============================ exports ============================ */
 const BULK_HEADERS=["Product","Entity","Operation","Campaign ID","Ad Group ID","Portfolio ID","Ad ID","Keyword ID","Product Targeting ID","Targeting ID","Campaign Name","Ad Group Name","Start Date","End Date","Targeting Type","State","Daily Budget","Budget Type","Budget","SKU","Ad Group Default Bid","Bid","Keyword Text","Native Language Keyword","Native Language Locale","Match Type","Bidding Strategy","Placement","Percentage","Product Targeting Expression","Targeting Expression"];
 function bulkRow(f){ return BULK_HEADERS.map(h=>f[h]!==undefined?f[h]:''); }
-function writeBulk(rows,filename,sheet){ const aoa=[BULK_HEADERS,...rows]; const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,sheet||'Sponsored Products Campaigns'); XLSX.writeFile(wb,filename); }
+// The SP bulk template has no Targeting ID / Budget Type / Budget / Targeting Expression columns (those are SB/SD only);
+// Amazon rejects the whole upload with "Unknown columns: …" if they are present, even empty → drop them from SP files.
+const SP_UNKNOWN_COLS=['Targeting ID','Budget Type','Budget','Targeting Expression'];
+function writeBulk(rows,filename,sheet){
+  let hdr=BULK_HEADERS, body=rows;
+  if(!sheet || sheet==='Sponsored Products Campaigns'){
+    const drop=new Set(SP_UNKNOWN_COLS.map(h=>BULK_HEADERS.indexOf(h)).filter(i=>i>=0 && rows.every(r=>r[i]===''||r[i]==null)));
+    if(drop.size){ hdr=BULK_HEADERS.filter((_,i)=>!drop.has(i)); body=rows.map(r=>r.filter((_,i)=>!drop.has(i))); }
+  }
+  const aoa=[hdr,...body]; const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,sheet||'Sponsored Products Campaigns'); XLSX.writeFile(wb,filename); }
 function exportCSV(columns,rows,name){
   const cols=columns.filter(c=>c.type&&['num','int','money','pct','acos','roas','text'].includes(c.type));
   const useCols=columns.filter(c=>!c.noSort||c.type);
