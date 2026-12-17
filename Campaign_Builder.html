@@ -110,7 +110,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">Campaign Builder · build 2026-12-09 17:17</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">Campaign Builder · build 2026-12-17 19:48</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -1376,7 +1376,18 @@ const SB_HEADERS=["Product","Entity","Operation","Campaign ID","Portfolio ID","A
 const SB_SHEET='SB Multi Ad Group Campaigns';
 function bulkRow(f){ return BULK_HEADERS.map(h=>f[h]!==undefined?f[h]:''); }
 function sbRow(f){ return SB_HEADERS.map(h=>f[h]!==undefined?f[h]:''); }
-function writeBulk(rows,filename,sheet,headers){ const aoa=[headers||BULK_HEADERS,...rows]; const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,sheet||'Sponsored Products Campaigns'); XLSX.writeFile(wb,filename); }
+// The SP bulk template has no Targeting ID / Tactic / Cost Type / Budget Type / Budget / Targeting Expression columns (SB/SD only).
+// Amazon rejects the whole upload ("Unknown columns: …") if they are present, even empty → drop the empty ones from SP files.
+const SP_UNKNOWN_COLS=['Targeting ID','Tactic','Cost Type','Budget Type','Budget','Targeting Expression'];
+function bulkAoa(rows,sheet,headers){
+  let hdr=headers||BULK_HEADERS, body=rows;
+  if(hdr===BULK_HEADERS && (!sheet || sheet==='Sponsored Products Campaigns')){
+    const drop=new Set(SP_UNKNOWN_COLS.map(h=>hdr.indexOf(h)).filter(i=>i>=0 && rows.every(r=>r[i]===''||r[i]==null)));
+    if(drop.size){ body=rows.map(r=>r.filter((_,i)=>!drop.has(i))); hdr=hdr.filter((_,i)=>!drop.has(i)); }
+  }
+  return [hdr,...body];
+}
+function writeBulk(rows,filename,sheet,headers){ const aoa=bulkAoa(rows,sheet,headers); const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,sheet||'Sponsored Products Campaigns'); XLSX.writeFile(wb,filename); }
 
 /* ====== SBV: add Video Ad + Keywords to campaigns that already exist ======
    Typical case: the first upload created the SBV campaign + ad group but the Video Ad row bounced (video asset not
