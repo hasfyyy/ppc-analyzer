@@ -110,7 +110,7 @@
 
   <main id="app"></main>
 
-  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">Campaign Builder · build 2026-12-17 19:48</div>
+  <div style="text-align:center;color:#b9c0cc;font-size:11px;padding:18px 0 34px;">Campaign Builder · build 2026-12-21 14:06</div>
 </div>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -145,6 +145,8 @@ const $ = s => document.querySelector(s);
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function debounce(fn,ms){ let t; return function(){ clearTimeout(t); t=setTimeout(fn,ms); }; }
 function linesOf(s){ return String(s||'').split('\n').map(x=>x.trim()).filter(Boolean); }
+// Amazon: 'Keyword name has invalid character: :' → catches headings like "EXACT:" pasted into the keywords box.
+function kwBadColon(s){ return linesOf(s).map(l=>parseKwBid(l).kw).filter(k=>k.indexOf(':')!==-1); }
 
 /* ============================ Brand Table storage (shared with PPC Analyzer via localStorage) ============================ */
 const BT_KEY='ppc_brandtable_v1';
@@ -862,6 +864,7 @@ function builderIssues(cfg){
   const hasTemplate=matches.some(m=>templateFor(cfg,m));
   if(!hasTemplate && !String(cfg.brand).trim() && !String(cfg.asin).trim()) iss.push('Enter a Brand/Niche or ASIN for the campaign name (or upload a Reference Bulk to copy naming from an existing campaign).');
   if(isKwType(cfg) && !linesOf(cfg.keywords).length) iss.push('Enter at least one keyword (manual campaigns).');
+  if(isKwType(cfg)){ const bk=kwBadColon(cfg.keywords); if(bk.length) iss.push(`Keyword "${bk[0]}" contains ":" — Amazon rejects it (looks like a heading pasted by mistake). Remove it${bk.length>1?` (+${bk.length-1} more lines)`:''}.`); }
   if(cfg.type==='brand' && !String(cfg.brandName||'').trim()) iss.push('Enter the brand name to put in front of every keyword (e.g. lunakai).');
   if(usesAsinTargets(cfg) && !linesOf(cfg.targetAsins).length) iss.push('Enter at least one ASIN to target.');
   if(isSbvAsin(cfg)){ const badA=linesOf(cfg.targetAsins).filter(a=>!/^[A-Z0-9]{10}$/i.test(String(a).trim())); if(badA.length) iss.push(`Target ASINs must be 10 characters — check "${badA[0]}"${badA.length>1?` (+${badA.length-1} more)`:''}.`); }
@@ -1190,6 +1193,7 @@ function buildSkwName(cfg, keyword, template){
 function skwIssues(cfg){
   const iss=[];
   if(!linesOf(cfg.keywords).length) iss.push('Enter at least one keyword — one campaign will be created per line.');
+  { const bk=kwBadColon(cfg.keywords); if(bk.length) iss.push(`Keyword "${bk[0]}" contains ":" — Amazon rejects it (looks like a heading pasted by mistake). Remove it${bk.length>1?` (+${bk.length-1} more lines)`:''}.`); }
   if(!linesOf(cfg.skus).length) iss.push('Select a portfolio (or add SKUs manually) — at least one SKU is required.');
   const tmpl=skwTemplate(cfg);
   if(!tmpl && !String(cfg.brand).trim() && !String(cfg.asin).trim()) iss.push('Enter a Brand/Niche or ASIN for the campaign name (or upload a Reference Bulk to copy naming from an existing campaign).');
